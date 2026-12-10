@@ -6,7 +6,7 @@ import struct
 import pytest
 import pytest_asyncio
 
-from marstek_cache import build_layout
+from marstek_cache import ALIASES, build_layout
 from marstek_map import CUSTOM, MIRROR
 from modbus_proxy import ModBus
 from priority_lock import PriorityLock
@@ -174,13 +174,13 @@ async def test_original_mirror_and_custom_addresses_hit(make):
     assert await words(bridge, 20000, 45) == [device.read(a) for a in range(20000, 20045)]
     assert await words(bridge, 48002, 9) == [device.read(a) for a in range(48002, 48011)]
     assert await words(bridge, 31000, 10) == [device.read(a) for a in range(31000, 31010)]
-    assert all(address in (20100, 20000) for address, _ in device.requests)
+    assert all(address in (20100, 20000, 20230) for address, _ in device.requests)
     assert bridge.cache.hits == 5
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "address, count", [(37007, 2), (30000, 2), (48000, 2), (20160, 20), (30100, 1)]
+    "address, count", [(37006, 2), (30000, 2), (48000, 2), (20160, 20), (30100, 2)]
 )
 async def test_anything_incomplete_is_passed_through(make, address, count):
     bridge, device = await make()
@@ -288,12 +288,12 @@ async def test_disabled_by_default():
 async def test_statistics(make, caplog):
     bridge, _ = await make()
     await words(bridge, 30001, 1)
-    await words(bridge, 37007, 2)
+    await words(bridge, 37006, 2)
     with caplog.at_level("INFO"):
         bridge.cache.log_stats()
     assert "client requests 2" in caplog.text
     assert "cache hits 1" in caplog.text
-    assert "FC03 37007+2 x1" in caplog.text
+    assert "FC03 37006+2 x1" in caplog.text
 
 
 @pytest.mark.asyncio
@@ -335,3 +335,24 @@ async def test_lock_does_not_starve_polls(monkeypatch):
         await asyncio.sleep(0)
     await asyncio.gather(poll, client)
     assert order == ["poll", "client"]
+
+
+@pytest.mark.asyncio
+async def test_aliases_are_answered_from_their_mirrored_twin(make):
+    bridge, device = await make(low=60, ultra=60)
+    # The device gives these the same value; the fake one has to be told.
+    for alias, source in ALIASES.items():
+        device.values[alias] = device.values[source] = source % 977
+    await until(lambda: bridge.cache.lookup(frame(3, 37007, 2)) is not None)
+    device.values[34005] = 3456
+    device.requests.clear()
+    # Cell voltages are refreshed at the fast rate although they are LOW values.
+    await asyncio.sleep(0.35)
+    assert await words(bridge, 37007, 1) == [3456]
+    assert await words(bridge, 34005, 1) == [3456]
+    bridge.cache.drop()
+    await until(lambda: full(bridge))
+    device.requests.clear()
+    for alias, source in ALIASES.items():
+        assert await words(bridge, alias, 1) == [device.read(source)]
+    assert not {(alias, 1) for alias in ALIASES} & set(device.requests)

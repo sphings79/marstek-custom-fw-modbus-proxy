@@ -58,6 +58,10 @@ Each option can be set per device or, as a default for all devices, globally.
 - A value is served for at most three poll intervals. A device that stops
   answering empties the cache, and nothing is served if its last reply is older
   than three fast intervals.
+- Four registers outside the mirror are answered from their identical twin
+  inside it: 30100 (pack 1 voltage, 34000), 30204 (BMS version, 34010), 37007
+  and 37008 (highest and lowest cell voltage, 34005 and 34006). The twins of
+  30100, 37007 and 37008 are polled at the `fast` rate.
 - Writes go to the device at once. The cache is emptied, polls already running
   are thrown away, and everything is read again after `write_hold`.
 - Client requests go ahead of polls.
@@ -70,7 +74,7 @@ The log shows how many reads were answered from memory and which addresses had
 to be passed on:
 
 ```
-client requests 3, device requests 16, cache hits 2, writes 0, reads passed through 1 (FC03 37007+2 x1)
+client requests 3, device requests 16, cache hits 2, writes 0, reads passed through 1 (FC03 41200+1 x1)
 ```
 
 ## Development

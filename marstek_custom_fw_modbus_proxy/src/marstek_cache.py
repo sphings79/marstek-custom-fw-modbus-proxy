@@ -27,6 +27,13 @@ MAX_BACKOFF = 30.0
 MIN_PAUSE = 0.02
 STATS_ADDRESSES = 20
 
+# Registers outside the mirror that hold the same value, from the same memory,
+# as a mirrored one: requested address -> mirrored source register.
+ALIASES = {30100: 34000, 30204: 34010, 37007: 34005, 37008: 34006}
+# Pack 1 voltage and cell voltages sit in the slow mirror block, but their
+# aliases are read every few seconds. They are polled again at the fast rate.
+FAST_AGAIN = (34000, 34005, 34006)
+
 DEFAULTS = {
     "enabled": False,
     "unit_id": 1,
@@ -89,6 +96,18 @@ def build_layout():
                 chunks.append(chunk)
                 for offset in range(count):
                     index[first + offset] = (chunk, offset)
+    # One more fast request over the mirror words of FAST_AGAIN.
+    spots = [index[source][0].start + index[source][1] for source in FAST_AGAIN]
+    first = min(spots)
+    again = Chunk("fast", first, max(spots) - first + 1, mirror=True)
+    chunks.append(again)
+    words = {address: key for key, (chunk, offset) in index.items()
+             for address in [chunk.start + offset] if key != address}
+    for offset in range(again.count):
+        index[first + offset] = (again, offset)
+        index[words[first + offset]] = (again, offset)
+    for alias, source in ALIASES.items():
+        index[alias] = index[source]
     return chunks, index
 
 
