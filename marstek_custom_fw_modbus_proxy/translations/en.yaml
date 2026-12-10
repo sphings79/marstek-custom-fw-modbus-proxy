@@ -1,0 +1,43 @@
+configuration:
+  devices:
+    name: "Devices"
+    description: "Several batteries; replaces the single device below. Each entry may carry the same options."
+  upstreamhost:
+    name: "Battery address"
+    description: "IP address of the battery."
+  upstreamport:
+    name: "Battery port"
+    description: "Modbus TCP port of the battery."
+  listenport:
+    name: "Listen port"
+    description: "Port inside the add-on; map it under Network."
+  connection_time:
+    name: "Delay after connect"
+    description: "Seconds to wait before the first request."
+  timeout:
+    name: "Timeout"
+    description: "Seconds to wait for the battery."
+  loglevel:
+    name: "Log level"
+    description: "Detail of the log."
+  cache:
+    name: "Cache"
+    description: "Poll the battery and answer clients from memory. Needs control firmware 902 or beta 9012."
+  unit_id:
+    name: "Unit ID"
+    description: "Modbus unit ID served from the cache."
+  fast:
+    name: "Fast interval"
+    description: "Seconds between polls of power, state of charge and the like."
+  low:
+    name: "Slow interval"
+    description: "Seconds between polls of the slower values."
+  ultra:
+    name: "Very slow interval"
+    description: "Seconds between polls of versions and settings."
+  write_hold:
+    name: "Pause after writing"
+    description: "Seconds after a write during which nothing is cached."
+  stats_interval:
+    name: "Statistics interval"
+    description: "Seconds between statistics in the log, 0 for none."

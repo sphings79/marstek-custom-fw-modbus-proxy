@@ -39,7 +39,7 @@ Each option can be set per device or, as a default for all devices, globally.
 
 | option | default | meaning |
 |---|---|---|
-| `cache` | `false` | poll the battery and answer from memory |
+| `cache` | `true` | poll the battery and answer from memory |
 | `unit_id` | `1` | unit id that is polled and served from the cache |
 | `fast` | `1` | seconds between polls of power, state of charge and the like |
 | `low` | `60` | seconds between polls of the slower values |

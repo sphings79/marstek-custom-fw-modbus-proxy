@@ -1,0 +1,43 @@
+configuration:
+  devices:
+    name: "Geräte"
+    description: "Mehrere Speicher; ersetzt das einzelne Gerät darunter. Jeder Eintrag kann dieselben Optionen haben."
+  upstreamhost:
+    name: "Adresse des Speichers"
+    description: "IP-Adresse des Speichers."
+  upstreamport:
+    name: "Port des Speichers"
+    description: "Modbus-TCP-Port des Speichers."
+  listenport:
+    name: "Lausch-Port"
+    description: "Port im Add-on; Zuordnung unter Netzwerk."
+  connection_time:
+    name: "Pause nach Verbindungsaufbau"
+    description: "Sekunden Wartezeit vor der ersten Anfrage."
+  timeout:
+    name: "Zeitlimit"
+    description: "Sekunden, die auf den Speicher gewartet wird."
+  loglevel:
+    name: "Protokollstufe"
+    description: "Ausführlichkeit des Logs."
+  cache:
+    name: "Cache"
+    description: "Speicher selbst abfragen und Clients aus dem Zwischenspeicher bedienen. Braucht Control-Firmware 902 oder Beta 9012."
+  unit_id:
+    name: "Unit-ID"
+    description: "Modbus-Unit-ID, die aus dem Cache bedient wird."
+  fast:
+    name: "Schneller Takt"
+    description: "Sekunden zwischen Abfragen von Leistung, Ladestand und Ähnlichem."
+  low:
+    name: "Langsamer Takt"
+    description: "Sekunden zwischen Abfragen der trägeren Werte."
+  ultra:
+    name: "Sehr langsamer Takt"
+    description: "Sekunden zwischen Abfragen von Versionen und Einstellungen."
+  write_hold:
+    name: "Pause nach Schreiben"
+    description: "Sekunden nach einem Schreibzugriff, in denen nichts zwischengespeichert wird."
+  stats_interval:
+    name: "Statistik-Intervall"
+    description: "Sekunden zwischen Statistikzeilen im Log, 0 schaltet sie ab."

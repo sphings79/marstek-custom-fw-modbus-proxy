@@ -16,7 +16,7 @@ from urllib.parse import urlparse
 
 from priority_lock import CLIENT, PriorityLock
 
-__version__ = "1.0.0b1"
+__version__ = "1.0.0b2"
 
 
 DEFAULT_LOG_CONFIG = {

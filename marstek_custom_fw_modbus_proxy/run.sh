@@ -27,7 +27,7 @@ add_device() {
 
     timeout=$(option timeout "${prefix}" 10)
     connection_time=$(option connection_time "${prefix}" 0)
-    cache=$(option cache "${prefix}" false)
+    cache=$(option cache "${prefix}" true)
 
     echo "Device: ${host}:${port} -> listening on 0:${listen} (timeout: ${timeout}s, connection_time: ${connection_time}s, cache: ${cache})"
 
