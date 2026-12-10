@@ -29,9 +29,7 @@ The device is not slow and not silent: it answers immediately and correctly
 apart from that one byte. Behind the proxy the rejection is invisible, which is
 why it took a capture straight at the device to find it.
 
-The firmware defect is documented separately in the Marstek Venus D FW Debug
-project (`Modbus_RS485_TCP/FW_Bug_Exception_Frame_MBAP_Length_2026-09-20.md`).
-This repository is about surviving it in the proxy, whatever the vendor does.
+This page is about surviving the defect in the proxy, whatever the vendor does.
 
 ## The fix
 
