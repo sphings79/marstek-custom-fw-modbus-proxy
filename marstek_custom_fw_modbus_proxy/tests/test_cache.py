@@ -1,0 +1,337 @@
+"""The cache in front of a fake Venus D with the custom firmware."""
+
+import asyncio
+import struct
+
+import pytest
+import pytest_asyncio
+
+from marstek_cache import build_layout
+from marstek_map import CUSTOM, MIRROR
+from modbus_proxy import ModBus
+from priority_lock import PriorityLock
+
+# Ranges the proxy must never read on its own.
+FORBIDDEN = [
+    (30030, 30035),
+    (30214, 30214),
+    (37021, 37022),
+    (38000, 39014),
+    (41500, 41631),
+    (45000, 45031),
+    (45603, 45605),
+    (46000, 46000),
+    (48000, 48001),
+]
+
+
+class Device:
+    """Mirror words follow their source registers, like the firmware does."""
+
+    def __init__(self, version=9012):
+        self.version = version
+        self.values = {}
+        self.links = {}
+        for start, entries in MIRROR.values():
+            address = start
+            for source, words in entries:
+                for word in range(words):
+                    self.links[address] = source + word
+                    address += 1
+        self.requests = []
+        self.mirror = True
+        self.silent = False
+        self.delay = 0.0
+        self.writers = []
+
+    def read(self, address):
+        if address == 30200:
+            return self.version
+        address = self.links.get(address, address)
+        return self.values.get(address, address % 1000)
+
+    async def handle(self, reader, writer):
+        self.writers.append(writer)
+        try:
+            while True:
+                head = await reader.readexactly(6)
+                data = await reader.readexactly(int.from_bytes(head[4:], "big"))
+                unit, function, address, argument = struct.unpack(">BBHH", data[:6])
+                if self.silent:
+                    continue
+                if function == 3:
+                    self.requests.append((address, argument))
+                    await asyncio.sleep(self.delay)
+                    if not self.mirror and 20100 <= address < 20700:
+                        body = struct.pack(">BBB", unit, 0x83, 2)
+                    else:
+                        words = [self.read(address + i) for i in range(argument)]
+                        body = struct.pack(
+                            f">BBB{argument}H", unit, 3, 2 * argument, *words
+                        )
+                else:
+                    self.values[address] = argument
+                    body = data[:6]
+                writer.write(head[:4] + struct.pack(">H", len(body)) + body)
+                await writer.drain()
+        except (asyncio.IncompleteReadError, ConnectionError):
+            pass
+        finally:
+            writer.close()
+
+
+def frame(function, address, argument, unit=1, tid=7):
+    return struct.pack(">HHHBBHH", tid, 0, 6, unit, function, address, argument)
+
+
+async def ask(bridge, request):
+    reader, writer = await asyncio.open_connection(*bridge.address)
+    try:
+        writer.write(request)
+        head = await asyncio.wait_for(reader.readexactly(6), 3)
+        size = int.from_bytes(head[4:], "big")
+        return head + await asyncio.wait_for(reader.readexactly(size), 3)
+    finally:
+        writer.close()
+
+
+async def words(bridge, address, count, **kwargs):
+    reply = await ask(bridge, frame(3, address, count, **kwargs))
+    assert reply[7] == 3, reply
+    assert reply[:2] == b"\x00\x07"
+    return list(struct.unpack(f">{count}H", reply[9:]))
+
+
+async def until(condition, timeout=3.0):
+    loop = asyncio.get_running_loop()
+    end = loop.time() + timeout
+    while not condition():
+        assert loop.time() < end, "condition not reached"
+        await asyncio.sleep(0.01)
+
+
+def full(bridge):
+    return all(chunk.words is not None for chunk in bridge.cache.chunks)
+
+
+@pytest_asyncio.fixture
+async def make():
+    stack = []
+
+    async def _make(device=None, wait=True, timeout=1, **cache):
+        device = device or Device()
+        server = await asyncio.start_server(device.handle, "127.0.0.1")
+        port = server.sockets[0].getsockname()[1]
+        options = {"enabled": True, "fast": 0.1, "write_hold": 0.2, **cache}
+        bridge = ModBus(
+            {
+                "modbus": {"url": f"127.0.0.1:{port}", "timeout": timeout},
+                "listen": {"bind": "127.0.0.1:0"},
+                "cache": options,
+            }
+        )
+        await bridge.start()
+        stack.append((bridge, server, device))
+        if wait:
+            await until(lambda: full(bridge))
+        return bridge, device
+
+    yield _make
+    for bridge, server, device in stack:
+        await bridge.stop()
+        server.close()
+        for writer in device.writers:
+            writer.close()
+
+
+def test_layout_is_complete_and_safe():
+    chunks, index = build_layout()
+    for chunk in chunks:
+        assert 1 <= chunk.count <= 125
+        for first, last in FORBIDDEN:
+            assert chunk.start + chunk.count <= first or chunk.start > last
+    for start, entries in MIRROR.values():
+        address = start
+        for source, count in entries:
+            # A value is never cut in two.
+            assert len({id(index[source + i][0]) for i in range(count)}) == 1
+            for i in range(count):
+                assert index[source + i] == index[address]
+                for first, last in FORBIDDEN:
+                    # Mirrored sources are read by the firmware, not by Modbus.
+                    assert not (38000 <= source + i <= 39014)
+                address += 1
+    assert (48000 in index, 48011 in index, 48014 in index) == (False, False, False)
+    assert sum(count for _, _, count in CUSTOM) == 60
+
+
+@pytest.mark.asyncio
+async def test_original_mirror_and_custom_addresses_hit(make):
+    bridge, device = await make(low=60, ultra=60)
+    device.requests.clear()
+    assert await words(bridge, 30001, 1) == [device.read(30001)]
+    assert await words(bridge, 20100, 68) == [device.read(a) for a in range(20100, 20168)]
+    assert await words(bridge, 20000, 45) == [device.read(a) for a in range(20000, 20045)]
+    assert await words(bridge, 48002, 9) == [device.read(a) for a in range(48002, 48011)]
+    assert await words(bridge, 31000, 10) == [device.read(a) for a in range(31000, 31010)]
+    assert all(address in (20100, 20000) for address, _ in device.requests)
+    assert bridge.cache.hits == 5
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "address, count", [(37007, 2), (30000, 2), (48000, 2), (20160, 20), (30100, 1)]
+)
+async def test_anything_incomplete_is_passed_through(make, address, count):
+    bridge, device = await make()
+    assert await words(bridge, address, count) == [
+        device.read(a) for a in range(address, address + count)
+    ]
+    assert (address, count) in device.requests
+    assert bridge.cache.passed[(3, address, count)] == 1
+
+
+@pytest.mark.asyncio
+async def test_other_unit_id_is_passed_through(make):
+    bridge, device = await make()
+    await words(bridge, 30001, 1, unit=2)
+    assert (30001, 1) in device.requests
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("version", [901, 9011, 150])
+async def test_old_firmware_behaves_as_before(make, version):
+    bridge, device = await make(Device(version), wait=False)
+    await until(lambda: bridge.cache.checked_generation == 1)
+    await words(bridge, 30001, 1)
+    await words(bridge, 30001, 1)
+    await asyncio.sleep(0.3)
+    assert device.requests == [(30200, 1), (30001, 1), (30001, 1)]
+
+
+@pytest.mark.asyncio
+async def test_refused_mirror_passes_through(make):
+    device = Device()
+    device.mirror = False
+    bridge, _ = await make(device, wait=False)
+    await until(lambda: bridge.cache.checked_generation and not bridge.cache.enabled)
+    device.requests.clear()
+    await words(bridge, 30001, 1)
+    await asyncio.sleep(0.3)
+    assert device.requests == [(30001, 1)]
+
+
+@pytest.mark.asyncio
+async def test_reconnect_checks_the_version_again(make):
+    bridge, device = await make()
+    device.version = 901
+    device.writers[-1].close()
+    await until(lambda: bridge.cache.checked_generation == 2)
+    assert not bridge.cache.enabled
+    assert not full(bridge)
+
+
+@pytest.mark.asyncio
+async def test_silent_device_closes_the_client_like_before(make):
+    bridge, device = await make(timeout=0.3)
+    device.silent = True
+    await asyncio.sleep(0.5)
+    with pytest.raises(asyncio.IncompleteReadError):
+        await words(bridge, 30001, 1)
+
+
+@pytest.mark.asyncio
+async def test_no_stale_value_while_the_device_is_silent(make):
+    bridge, device = await make(timeout=5, low=60)
+    device.silent = True
+    await asyncio.sleep(0.45)
+    # Even the slow blocks are no longer served.
+    assert bridge.cache.lookup(frame(3, 31000, 10)) is None
+
+
+@pytest.mark.asyncio
+async def test_write_goes_through_and_is_read_back(make):
+    bridge, device = await make(low=60, ultra=60)
+    assert await words(bridge, 43000, 1) == [0]
+    reply = await ask(bridge, frame(6, 43000, 1))
+    assert reply == frame(6, 43000, 1)
+    # Held back: asked at the device.
+    device.requests.clear()
+    assert await words(bridge, 43000, 1) == [1]
+    assert (43000, 1) in device.requests
+    await until(lambda: full(bridge))
+    device.requests.clear()
+    assert await words(bridge, 43000, 1) == [1]
+    assert (43000, 1) not in device.requests
+
+
+@pytest.mark.asyncio
+async def test_poll_running_during_a_write_is_discarded(make):
+    device = Device()
+    device.delay = 0.05
+    bridge, _ = await make(device)
+    for value in range(1, 8):
+        await asyncio.sleep(0.03)
+        await ask(bridge, frame(6, 43000, value))
+        for _ in range(5):
+            assert await words(bridge, 43000, 1) == [value]
+            await asyncio.sleep(0.1)
+
+
+@pytest.mark.asyncio
+async def test_disabled_by_default():
+    bridge = ModBus({"modbus": {"url": "127.0.0.1:1"}, "listen": {"bind": ":0"}})
+    assert bridge.cache is None
+
+
+@pytest.mark.asyncio
+async def test_statistics(make, caplog):
+    bridge, _ = await make()
+    await words(bridge, 30001, 1)
+    await words(bridge, 37007, 2)
+    with caplog.at_level("INFO"):
+        bridge.cache.log_stats()
+    assert "client requests 2" in caplog.text
+    assert "cache hits 1" in caplog.text
+    assert "FC03 37007+2 x1" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_lock_serves_clients_before_polls():
+    lock = PriorityLock()
+    order = []
+
+    async def job(name, priority):
+        async with lock(priority):
+            order.append(name)
+
+    async with lock():
+        tasks = [
+            asyncio.create_task(job("poll", 1)),
+            asyncio.create_task(job("gone", 0)),
+            asyncio.create_task(job("client", 0)),
+        ]
+        await asyncio.sleep(0)
+        tasks[1].cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+    assert order == ["client", "poll"]
+    assert not lock.locked()
+
+
+@pytest.mark.asyncio
+async def test_lock_does_not_starve_polls(monkeypatch):
+    monkeypatch.setattr("priority_lock.YIELD_SECONDS", 0.05)
+    lock = PriorityLock()
+    order = []
+
+    async def job(name, priority):
+        async with lock(priority):
+            order.append(name)
+
+    async with lock():
+        poll = asyncio.create_task(job("poll", 1))
+        await asyncio.sleep(0.1)
+        client = asyncio.create_task(job("client", 0))
+        await asyncio.sleep(0)
+    await asyncio.gather(poll, client)
+    assert order == ["poll", "client"]

@@ -1,0 +1,9 @@
+marstek-custom-fw-modbus-proxy is distributed under the GNU General Public
+License v3 (see LICENSE).
+
+It is based on modbus-proxy by Tiago Coutinho (GPLv3),
+https://github.com/tiagocoutinho/modbus-proxy
+
+The Home Assistant add-on wrapper (config.yaml, run.sh, icon and logo) is
+derived from ha-modbusproxy by Akulatraxas (Apache License 2.0, see
+LICENSE-APACHE), https://github.com/Akulatraxas/ha-modbusproxy

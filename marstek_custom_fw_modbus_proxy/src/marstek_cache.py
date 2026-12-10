@@ -1,0 +1,374 @@
+"""Poll the mirror block of the custom Venus D firmware and answer from memory.
+
+The proxy only ever reads, on its own, the mirror block, the custom registers
+and the firmware version (30200). Clients keep asking for whatever they like:
+a read is answered from the cache when every requested word is in it, and is
+passed on to the device unchanged otherwise.
+"""
+
+import asyncio
+import collections
+import itertools
+import struct
+import time
+
+from marstek_map import CUSTOM, MIRROR
+from priority_lock import POLL
+
+GROUPS = ("fast", "low", "ultra")
+VERSION_REGISTER = 30200
+MAX_WORDS = 125
+READ_HOLDING = 0x03
+READ_INPUT = 0x04
+# Exception codes that mean "this build does not serve that", as opposed to busy.
+REFUSALS = (1, 2, 3)
+MAX_BACKOFF = 30.0
+# Pause between two polls, so that polling never occupies the device completely.
+MIN_PAUSE = 0.02
+STATS_ADDRESSES = 20
+
+DEFAULTS = {
+    "enabled": False,
+    "unit_id": 1,
+    "fast": 1.0,
+    "low": 60.0,
+    "ultra": 300.0,
+    "write_hold": 1.0,
+    "stats_interval": 300.0,
+}
+
+
+def is_mirror_version(version):
+    """Releases from 902 (three digits) and betas from 9012 (four digits)."""
+    return 902 <= version <= 999 or 9012 <= version <= 9998
+
+
+class Chunk:
+    """One poll request and the words it returned last."""
+
+    def __init__(self, group, start, count, mirror):
+        self.group = group
+        self.start = start
+        self.count = count
+        self.mirror = mirror
+        self.reset()
+
+    def reset(self):
+        self.words = None
+        self.time = 0.0
+        self.due = 0.0
+        self.refused = False
+
+
+def build_layout():
+    """Return the poll requests and the address -> (chunk, offset) index."""
+    chunks = []
+    index = {}
+    for group in GROUPS:
+        start, entries = MIRROR[group]
+        # Split into requests of at most MAX_WORDS without cutting a value.
+        parts = [[]]
+        for source, words in entries:
+            if sum(w for _, w in parts[-1]) + words > MAX_WORDS:
+                parts.append([])
+            parts[-1].append((source, words))
+        address = start
+        for part in parts:
+            chunk = Chunk(group, address, sum(w for _, w in part), mirror=True)
+            chunks.append(chunk)
+            offset = 0
+            for source, words in part:
+                for word in range(words):
+                    index[source + word] = (chunk, offset)
+                    index[address + offset] = (chunk, offset)
+                    offset += 1
+            address += offset
+        for custom_group, first, count in CUSTOM:
+            if custom_group == group:
+                chunk = Chunk(group, first, count, mirror=False)
+                chunks.append(chunk)
+                for offset in range(count):
+                    index[first + offset] = (chunk, offset)
+    return chunks, index
+
+
+class Cache:
+    def __init__(self, bridge, config):
+        unknown = set(config) - set(DEFAULTS)
+        if unknown:
+            raise ValueError(f"unknown cache option(s): {', '.join(sorted(unknown))}")
+        options = {**DEFAULTS, **config}
+        self.bridge = bridge
+        self.log = bridge.log.getChild("cache")
+        self.unit_id = int(options["unit_id"])
+        self.intervals = {group: float(options[group]) for group in GROUPS}
+        if min(self.intervals.values()) < 0.1:
+            raise ValueError("poll intervals must be at least 0.1 s")
+        self.write_hold = float(options["write_hold"])
+        self.stats_interval = float(options["stats_interval"])
+        self.chunks, self.index = build_layout()
+        self.epoch = 0
+        self.pending_writes = 0
+        self.hold_until = 0.0
+        self.last_reply = 0.0
+        self.checked_generation = None
+        self.enabled = False
+        self._tid = itertools.count(1)
+        self._tasks = []
+        self._wake = None
+        self._reset_stats()
+
+    # -- life cycle ---------------------------------------------------------
+
+    def start(self):
+        if self._tasks:
+            return
+        self._wake = asyncio.Event()
+        self._tasks = [asyncio.ensure_future(self._poll_forever())]
+        if self.stats_interval > 0:
+            self._tasks.append(asyncio.ensure_future(self._log_forever()))
+
+    async def stop(self):
+        tasks, self._tasks = self._tasks, []
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    def drop(self):
+        """Forget everything that was read."""
+        self.epoch += 1
+        for chunk in self.chunks:
+            chunk.words = None
+            chunk.due = 0.0
+
+    # -- client side --------------------------------------------------------
+
+    def lookup(self, request):
+        """The reply to `request` from the cache, or None."""
+        if len(request) != 12 or request[2:6] != b"\x00\x00\x00\x06":
+            return None
+        unit, function, address, count = struct.unpack(">BBHH", request[6:12])
+        if function != READ_HOLDING or unit != self.unit_id:
+            return None
+        if not 1 <= count <= MAX_WORDS or not self._usable():
+            return None
+        now = time.monotonic()
+        # A device that stopped answering must not be spoken for.
+        if now - self.last_reply > 3 * self.intervals["fast"]:
+            return None
+        words = []
+        for register in range(address, address + count):
+            chunk, offset = self.index.get(register, (None, 0))
+            if chunk is None or chunk.words is None:
+                return None
+            if now - chunk.time > 3 * self.intervals[chunk.group]:
+                return None
+            words.append(chunk.words[offset])
+        header = request[0:2] + struct.pack(
+            ">HHBBB", 0, 3 + 2 * count, unit, function, 2 * count
+        )
+        return bytes(header) + struct.pack(f">{count}H", *words)
+
+    def client_request(self, request):
+        """Count a request and return the cached reply, if there is one."""
+        self.client_requests += 1
+        reply = self.lookup(request)
+        if reply is not None:
+            self.hits += 1
+        elif len(request) >= 12 and request[7] in (READ_HOLDING, READ_INPUT):
+            self.passed[struct.unpack(">BHH", request[7:12])] += 1
+        return reply
+
+    @staticmethod
+    def is_write(request):
+        """Anything that is not a plain read may change registers."""
+        return len(request) < 8 or request[7] not in (READ_HOLDING, READ_INPUT)
+
+    def write_started(self):
+        self.writes += 1
+        self.pending_writes += 1
+        self.drop()
+
+    def write_finished(self):
+        self.pending_writes -= 1
+        self.hold_until = time.monotonic() + self.write_hold
+        self.drop()
+        if self._wake is not None:
+            self._wake.set()
+
+    def device_replied(self):
+        self.device_requests += 1
+        self.last_reply = time.monotonic()
+
+    def _usable(self):
+        return (
+            self.enabled
+            and self.bridge.opened
+            and self.checked_generation == self.bridge.generation
+        )
+
+    # -- polling ------------------------------------------------------------
+
+    async def _read(self, address, count):
+        """Read registers for the cache.
+
+        Returns (words, None), (None, exception code) or (None, None) when the
+        device did not answer properly.
+        """
+        tid = next(self._tid) & 0xFFFF
+        request = struct.pack(
+            ">HHHBBHH", tid, 0, 6, self.unit_id, READ_HOLDING, address, count
+        )
+        reply = await self.bridge.write_read(request, priority=POLL, attempts=1)
+        if reply is None:
+            return None, None
+        if len(reply) >= 9 and reply[0:2] == request[0:2] and reply[6] == self.unit_id:
+            if reply[7] == READ_HOLDING | 0x80:
+                return None, reply[8]
+            if (
+                reply[7] == READ_HOLDING
+                and reply[8] == 2 * count
+                and len(reply) == 9 + 2 * count
+            ):
+                return struct.unpack(f">{count}H", reply[9:]), None
+        self.log.error("unexpected reply to a poll of %d+%d: %r", address, count, reply)
+        await self.bridge.close()
+        return None, None
+
+    async def _check_version(self):
+        """Decide whether this connection may be served from the cache."""
+        words, exception = await self._read(VERSION_REGISTER, 1)
+        if words is None and exception not in REFUSALS:
+            # Silent or busy: decide later.
+            return False
+        for chunk in self.chunks:
+            chunk.reset()
+        self.checked_generation = self.bridge.generation
+        self.enabled = words is not None and is_mirror_version(words[0])
+        if self.enabled:
+            self.log.info("firmware %d serves the mirror block, caching", words[0])
+        else:
+            self.log.info(
+                "register %d reads %s: no mirror block, passing through",
+                VERSION_REGISTER,
+                words[0] if words else f"exception {exception}",
+            )
+        return True
+
+    async def _poll(self, chunk):
+        """Read one chunk. Returns False when the device did not answer."""
+        epoch = self.epoch
+        started = time.monotonic()
+        words, exception = await self._read(chunk.start, chunk.count)
+        chunk.due = max(
+            started + self.intervals[chunk.group], time.monotonic() + MIN_PAUSE
+        )
+        if exception is not None:
+            if exception not in REFUSALS:
+                self.log.warning(
+                    "poll %d+%d: exception %d", chunk.start, chunk.count, exception
+                )
+                self.drop()
+                return False
+            self.log.warning(
+                "poll %d+%d refused with exception %d, not asking again until "
+                "reconnected",
+                chunk.start,
+                chunk.count,
+                exception,
+            )
+            if chunk.mirror:
+                self.enabled = False
+                self.drop()
+            else:
+                chunk.refused = True
+                chunk.words = None
+            return True
+        if words is None:
+            return False
+        # A write that arrived meanwhile makes this reading worthless.
+        if epoch == self.epoch and not self.pending_writes:
+            chunk.words = words
+            chunk.time = started
+        else:
+            chunk.due = 0.0
+        return True
+
+    async def _sleep(self, seconds):
+        try:
+            await asyncio.wait_for(self._wake.wait(), seconds)
+        except asyncio.TimeoutError:
+            pass
+        self._wake.clear()
+
+    async def _poll_forever(self):
+        backoff = 0.0
+        while True:
+            try:
+                answered = await self._poll_once()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                self.log.exception("polling failed")
+                answered = False
+            if answered:
+                backoff = 0.0
+            else:
+                self.drop()
+                backoff = min(MAX_BACKOFF, max(1.0, 2 * backoff))
+                await asyncio.sleep(backoff)
+
+    async def _poll_once(self):
+        """One step of the poll loop. Returns False when the device is silent."""
+        bridge = self.bridge
+        if not bridge.opened or self.checked_generation != bridge.generation:
+            return await self._check_version()
+        if not self.enabled:
+            await self._sleep(1.0)
+            return True
+        if self.pending_writes:
+            await self._sleep(0.1)
+            return True
+        now = time.monotonic()
+        wanted = [chunk for chunk in self.chunks if not chunk.refused]
+        # Blocks read before the last write are all due; fast comes first.
+        chunk = min(wanted, key=lambda c: (c.due, GROUPS.index(c.group)))
+        wait = max(chunk.due, self.hold_until) - now
+        if wait > 0:
+            await self._sleep(wait)
+            return True
+        return await self._poll(chunk)
+
+    # -- statistics ---------------------------------------------------------
+
+    def _reset_stats(self):
+        self.client_requests = 0
+        self.device_requests = 0
+        self.hits = 0
+        self.writes = 0
+        self.passed = collections.Counter()
+
+    def log_stats(self):
+        top = ", ".join(
+            f"FC{function:02d} {address}+{count} x{number}"
+            for (function, address, count), number in self.passed.most_common(
+                STATS_ADDRESSES
+            )
+        )
+        self.log.info(
+            "client requests %d, device requests %d, cache hits %d, writes %d, "
+            "reads passed through %d%s",
+            self.client_requests,
+            self.device_requests,
+            self.hits,
+            self.writes,
+            sum(self.passed.values()),
+            f" ({top})" if top else "",
+        )
+        self._reset_stats()
+
+    async def _log_forever(self):
+        while True:
+            await asyncio.sleep(self.stats_interval)
+            self.log_stats()

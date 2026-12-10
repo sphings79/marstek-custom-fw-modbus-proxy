@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=61", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "marstek-custom-fw-modbus-proxy"
+version = "1.0.0b1"
+description = "Modbus TCP proxy that serves a Marstek Venus D with custom firmware from a cache"
+requires-python = ">=3.9"
+license = { text = "GPL-3.0-or-later" }
+dependencies = ["PyYAML"]
+
+[project.scripts]
+modbus-proxy = "modbus_proxy:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+py-modules = ["modbus_proxy", "marstek_cache", "marstek_map", "priority_lock"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+asyncio_mode = "strict"

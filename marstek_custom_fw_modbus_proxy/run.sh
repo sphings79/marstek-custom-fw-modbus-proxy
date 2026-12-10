@@ -1,0 +1,87 @@
+#!/usr/bin/with-contenv bashio
+# Derived from the run script of Akulatraxas/ha-modbusproxy (Apache License 2.0).
+
+set +x
+
+CONFIG_FILE=./modbus.config.yaml
+CACHE_KEYS="unit_id fast low ultra write_hold stats_interval"
+
+echo "Preparing to run modbus-proxy"
+
+echo "devices:" > "${CONFIG_FILE}"
+
+# option <key> <prefix> <default>: the per device value, else the global one.
+option() {
+    local value
+    value=$(bashio::config "${2}${1}" "")
+    if [ -z "${value}" ] || [ "${value}" = "null" ]; then
+        value=$(bashio::config "${1}" "${3}")
+    fi
+    echo "${value}"
+}
+
+# add_device <host> <port> <listen port> <option prefix>
+add_device() {
+    local host=$1 port=$2 listen=$3 prefix=$4
+    local timeout connection_time cache key value
+
+    timeout=$(option timeout "${prefix}" 10)
+    connection_time=$(option connection_time "${prefix}" 0)
+    cache=$(option cache "${prefix}" false)
+
+    echo "Device: ${host}:${port} -> listening on 0:${listen} (timeout: ${timeout}s, connection_time: ${connection_time}s, cache: ${cache})"
+
+    cat >> "${CONFIG_FILE}" <<EOF
+  - modbus:
+      url: ${host}:${port}
+      timeout: ${timeout}
+      connection_time: ${connection_time}
+    listen:
+      bind: 0:${listen}
+EOF
+    if [ "${cache}" = "true" ]; then
+        printf '    cache:\n      enabled: true\n' >> "${CONFIG_FILE}"
+        for key in ${CACHE_KEYS}; do
+            value=$(option "${key}" "${prefix}" "")
+            if [ -n "${value}" ] && [ "${value}" != "null" ]; then
+                echo "      ${key}: ${value}" >> "${CONFIG_FILE}"
+            fi
+        done
+    fi
+}
+
+if bashio::config.has_value 'devices'; then
+    for i in $(bashio::config 'devices|keys'); do
+        add_device \
+            "$(bashio::config "devices[${i}].upstreamhost")" \
+            "$(bashio::config "devices[${i}].upstreamport")" \
+            "$(bashio::config "devices[${i}].listenport")" \
+            "devices[${i}]."
+    done
+else
+    add_device \
+        "$(bashio::config 'upstreamhost')" \
+        "$(bashio::config 'upstreamport')" \
+        "$(bashio::config 'listenport')" \
+        ""
+fi
+
+cat >> "${CONFIG_FILE}" <<EOF
+logging:
+  version: 1
+  formatters:
+    standard:
+      format: "%(asctime)s %(levelname)8s %(name)s: %(message)s"
+  handlers:
+    console:
+      class: logging.StreamHandler
+      formatter: standard
+  root:
+    handlers: ['console']
+    level: $(bashio::config 'loglevel' 'INFO')
+EOF
+
+echo "Generated Config"
+cat "${CONFIG_FILE}"
+
+exec /srv/venv/bin/modbus-proxy -c "${CONFIG_FILE}"

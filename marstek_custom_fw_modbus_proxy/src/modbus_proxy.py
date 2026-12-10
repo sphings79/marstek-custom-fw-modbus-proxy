@@ -14,7 +14,9 @@ import contextlib
 import logging.config
 from urllib.parse import urlparse
 
-__version__ = "0.8.0"
+from priority_lock import CLIENT, PriorityLock
+
+__version__ = "1.0.0b1"
 
 
 DEFAULT_LOG_CONFIG = {
@@ -134,7 +136,17 @@ class ModBus(Connection):
         self.connection_time = modbus.get("connection_time", 0)
         self.unit_id_remapping = config.get("unit_id_remapping") or {}
         self.server = None
-        self.lock = asyncio.Lock()
+        self.lock = PriorityLock()
+        # Counts connections to the device: what was learnt on one says
+        # nothing about the next.
+        self.generation = 0
+        self.cache = None
+        cache = config.get("cache") or {}
+        if cache.get("enabled"):
+            # Imported late: a proxy without a cache needs none of it.
+            from marstek_cache import Cache
+
+            self.cache = Cache(self, cache)
 
     @property
     def address(self):
@@ -146,7 +158,18 @@ class ModBus(Connection):
         self.reader, self.writer = await asyncio.open_connection(
             self.modbus_host, self.modbus_port
         )
+        self.generation += 1
         self.log.info("connected!")
+
+    async def close(self):
+        if self.cache is not None:
+            self.cache.drop()
+        await super().close()
+
+    async def __aexit__(self, exc_type, exc_value, tb):
+        if self.cache is not None:
+            await self.cache.stop()
+        await self.close()
 
     async def connect(self):
         if not self.opened:
@@ -207,13 +230,21 @@ class ModBus(Connection):
         self.log.debug("received %r", reply)
         return reply
 
-    async def write_read(self, data, attempts=2):
-        async with self.lock:
+    async def write_read(self, data, attempts=2, priority=CLIENT):
+        async with self.lock(priority):
             for i in range(attempts):
                 try:
                     await self.connect()
                     coro = self._write_read(data)
-                    return await asyncio.wait_for(coro, self.timeout)
+                    reply = await asyncio.wait_for(coro, self.timeout)
+                    if self.cache is not None:
+                        self.cache.device_replied()
+                    return reply
+                except asyncio.CancelledError:
+                    # The reply is still on its way and would answer the next
+                    # request.
+                    await self.close()
+                    raise
                 except Exception as error:
                     self.log.error(
                         "write_read error [%s/%s]: %r", i + 1, attempts, error
@@ -249,19 +280,40 @@ class ModBus(Connection):
                 request = await client.read()
                 if not request:
                     break
-                reply = await self.write_read(self._transform_request(request))
+                reply = await self.handle_request(self._transform_request(request))
                 if not reply:
                     break
                 result = await client.write(self._transform_reply(reply))
                 if not result:
                     break
 
+    async def handle_request(self, request):
+        """Answer one client request, from the cache or from the device."""
+        cache = self.cache
+        if cache is None:
+            return await self.write_read(request)
+        if cache.is_write(request):
+            cache.client_requests += 1
+            cache.write_started()
+            try:
+                return await self.write_read(request)
+            finally:
+                cache.write_finished()
+        reply = cache.client_request(request)
+        if reply is not None:
+            return reply
+        return await self.write_read(request)
+
     async def start(self):
         self.server = await asyncio.start_server(
             self.handle_client, self.host, self.port, start_serving=True
         )
+        if self.cache is not None:
+            self.cache.start()
 
     async def stop(self):
+        if self.cache is not None:
+            await self.cache.stop()
         if self.server is not None:
             self.server.close()
             await self.server.wait_closed()
