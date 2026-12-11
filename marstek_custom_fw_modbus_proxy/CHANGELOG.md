@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.0-beta.4
+
+- Optional `name` per device. Every log line of a battery, its clients included, carries it (or the battery's address).
+- The device clock (48000/48001) is answered from memory, its age added. New option `clock`: `low` (default), `fast` or `off`.
+- A write to the remote control registers (42000-42021) drops only the fast values and the written block; slow values stay cached.
+
 ## 1.0.0-beta.3
 
 - Gentler connection handling: 0.3 s between closing and reconnecting, at least 0.2 s between connecting and the first request, 1 to 30 s pause after a failed connect.

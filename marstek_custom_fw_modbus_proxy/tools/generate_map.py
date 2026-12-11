@@ -17,7 +17,7 @@ import yaml
 OUTPUT = Path(__file__).resolve().parent.parent / "src" / "marstek_map.py"
 
 # Custom registers served from the cache: (poll group, first, last).
-# 48000/48001 (clock) change every second and are always passed through.
+# The clock at 48000/48001 is added by marstek_cache, as its option decides.
 CUSTOM_RANGES = (("fast", 20000, 20044), ("low", 48002, 48018))
 
 

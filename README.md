@@ -23,11 +23,13 @@ With any other firmware every request is passed on to the device.
 
 ```yaml
 devices:
-  - upstreamhost: 192.168.1.10
+  - name: Garage
+    upstreamhost: 192.168.1.10
     upstreamport: 502
     listenport: 502
     cache: true
-  - upstreamhost: 192.168.1.11
+  - name: Cellar
+    upstreamhost: 192.168.1.11
     upstreamport: 502
     listenport: 503
     cache: true
@@ -41,6 +43,7 @@ Each option can be set per device or, as a default for all devices, globally.
 |---|---|---|
 | `connection_time` | `0.2` | seconds between connecting and the first request, at least 0.2 |
 | `request_gap` | `0.08` | seconds between two requests to the battery |
+| `name` | address | shown in every log line of the device |
 | `cache` | `true` | poll the battery and answer from memory |
 | `unit_id` | `1` | unit id that is polled and served from the cache |
 | `fast` | `1` | seconds between polls of power, state of charge and the like |
@@ -48,6 +51,7 @@ Each option can be set per device or, as a default for all devices, globally.
 | `ultra` | `300` | seconds between polls of versions and settings |
 | `write_hold` | `1` | seconds after a write during which nothing is cached |
 | `stats_interval` | `300` | seconds between statistics in the log, `0` for none |
+| `clock` | `low` | how the clock is polled: `low`, `fast` or `off` |
 
 ## How the cache works
 
@@ -56,7 +60,12 @@ Each option can be set per device or, as a default for all devices, globally.
   with side effects is ever touched.
 - Clients may ask for original, mirror or custom addresses. A read is answered
   from memory only if **every** requested word is there; otherwise it goes to
-  the device unchanged. This includes the clock at 48000/48001.
+  the device unchanged.
+- The clock (48000/48001) is read with the slow values (`clock: low`, no extra
+  request), every second (`fast`) or not at all (`off`). The time since it was
+  read is added to the answer. Within 5 s of the low word rolling over the
+  request goes to the device. A clock set past the proxy shows up with the next
+  poll.
 - A value is served for at most three poll intervals. A device that stops
   answering empties the cache, and nothing is served if its last reply is older
   than three fast intervals.
@@ -65,7 +74,9 @@ Each option can be set per device or, as a default for all devices, globally.
   and 37008 (highest and lowest cell voltage, 34005 and 34006). The twins of
   30100, 37007 and 37008 are polled at the `fast` rate.
 - Writes go to the device at once. The cache is emptied, polls already running
-  are thrown away, and everything is read again after `write_hold`.
+  are thrown away, and everything is read again after `write_hold`. A write to
+  the remote control registers (42000-42021) does this only for the fast values
+  and the block holding the written registers.
 - Client requests go ahead of polls.
 - Polling starts with the first request of a client.
 - The battery is never asked for more than 122 registers at once, because

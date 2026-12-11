@@ -11,6 +11,9 @@ configuration:
   listenport:
     name: "Lausch-Port"
     description: "Port im Add-on; Zuordnung unter Netzwerk."
+  name:
+    name: "Name"
+    description: "Steht in jeder Log-Zeile dieses Speichers; ohne Namen steht dort die Adresse."
   connection_time:
     name: "Pause nach Verbindungsaufbau"
     description: "Sekunden Wartezeit vor der ersten Anfrage, mindestens 0,2."
@@ -41,6 +44,9 @@ configuration:
   write_hold:
     name: "Pause nach Schreiben"
     description: "Sekunden nach einem Schreibzugriff, in denen nichts zwischengespeichert wird."
+  clock:
+    name: "Geräteuhr"
+    description: "low: mit den langsamen Werten lesen; fast: jede Sekunde eine Anfrage mehr; off: immer den Speicher fragen."
   stats_interval:
     name: "Statistik-Intervall"
     description: "Sekunden zwischen Statistikzeilen im Log, 0 schaltet sie ab."

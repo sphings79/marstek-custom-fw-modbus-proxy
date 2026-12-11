@@ -18,7 +18,7 @@ from urllib.parse import urlparse
 from long_read import is_long_read, read_in_parts
 from priority_lock import CLIENT, PriorityLock
 
-__version__ = "1.0.0b3"
+__version__ = "1.0.0b4"
 
 # The battery's network stack needs time: it refuses a connect that follows a
 # close too closely, and a burst of connects can keep it from recovering.
@@ -55,11 +55,11 @@ def parse_url(url):
 
 
 class Connection:
-    def __init__(self, name, reader, writer):
+    def __init__(self, name, reader, writer, logger=None):
         self.name = name
         self.reader = reader
         self.writer = writer
-        self.log = log.getChild(name)
+        self.log = (logger or log).getChild(name)
 
     async def __aenter__(self):
         return self
@@ -131,9 +131,9 @@ class ConnectBackoff(Exception):
 
 
 class Client(Connection):
-    def __init__(self, reader, writer):
+    def __init__(self, reader, writer, logger):
         peer = writer.get_extra_info("peername")
-        super().__init__(f"Client({peer[0]}:{peer[1]})", reader, writer)
+        super().__init__(f"client({peer[0]}:{peer[1]})", reader, writer, logger)
         self.log.info("new client connection")
 
 
@@ -142,7 +142,8 @@ class ModBus(Connection):
         modbus = config["modbus"]
         url = parse_url(modbus["url"])
         bind = parse_url(config["listen"]["bind"])
-        super().__init__(f"ModBus({url.hostname}:{url.port})", None, None)
+        # Every line about this device, its clients included, carries this.
+        super().__init__(str(config.get("name") or url.hostname), None, None)
         self.host = bind.hostname
         self.port = 502 if bind.port is None else bind.port
         self.modbus_host = url.hostname
@@ -174,7 +175,9 @@ class ModBus(Connection):
             return self.server.sockets[0].getsockname()
 
     async def open(self):
-        self.log.info("connecting to modbus...")
+        self.log.info(
+            "connecting to %s:%s...", self.modbus_host, self.modbus_port
+        )
         self.reader, self.writer = await asyncio.open_connection(
             self.modbus_host, self.modbus_port
         )
@@ -333,7 +336,7 @@ class ModBus(Connection):
         return reply
 
     async def handle_client(self, reader, writer):
-        async with Client(reader, writer) as client:
+        async with Client(reader, writer, self.log) as client:
             while True:
                 request = await client.read()
                 if not request:
@@ -353,11 +356,11 @@ class ModBus(Connection):
         cache.client_arrived()
         if cache.is_write(request):
             cache.client_requests += 1
-            cache.write_started()
+            changed = cache.write_started(request)
             try:
                 return await self.write_read(request)
             finally:
-                cache.write_finished()
+                cache.write_finished(changed)
         reply = cache.client_request(request)
         if reply is not None:
             return reply
@@ -388,7 +391,13 @@ class ModBus(Connection):
         if self.server is None:
             await self.start()
         async with self.server:
-            self.log.info("Ready to accept requests on %s:%d", self.host, self.port)
+            self.log.info(
+                "Ready to accept requests on %s:%d for %s:%s",
+                self.host,
+                self.port,
+                self.modbus_host,
+                self.modbus_port,
+            )
             await self.server.serve_forever()
 
 

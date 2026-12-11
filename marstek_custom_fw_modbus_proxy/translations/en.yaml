@@ -11,6 +11,9 @@ configuration:
   listenport:
     name: "Listen port"
     description: "Port inside the add-on; map it under Network."
+  name:
+    name: "Name"
+    description: "Shown in every log line of this battery; without it the address is shown."
   connection_time:
     name: "Delay after connect"
     description: "Seconds to wait before the first request, at least 0.2."
@@ -41,6 +44,9 @@ configuration:
   write_hold:
     name: "Pause after writing"
     description: "Seconds after a write during which nothing is cached."
+  clock:
+    name: "Device clock"
+    description: "low: read with the slow values; fast: one more request every second; off: always ask the battery."
   stats_interval:
     name: "Statistics interval"
     description: "Seconds between statistics in the log, 0 for none."

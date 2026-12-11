@@ -46,7 +46,19 @@ DEFAULTS = {
     "ultra": 300.0,
     "write_hold": 1.0,
     "stats_interval": 300.0,
+    "clock": "low",
 }
+
+# The device clock: seconds since 1970 as local time, high word first.
+CLOCK = 48000
+CLOCK_MODES = ("low", "fast", "off")
+# The firmware reads the two words one after the other, so a reading this close
+# to the roll over of the low word may be off by 65536 seconds.
+CLOCK_ROLLOVER = 5
+
+# Remote control of power and mode. A write there changes only what is polled at
+# the fast rate, besides the written registers themselves.
+REMOTE_CONTROL = range(42000, 42022)
 
 
 def is_mirror_version(version):
@@ -62,6 +74,12 @@ class Chunk:
         self.start = start
         self.count = count
         self.mirror = mirror
+        self.clock = start <= CLOCK < start + count
+        # Writes in flight that change these words, the number of times they
+        # were dropped, and the pause after the last such write.
+        self.writes = 0
+        self.epoch = 0
+        self.hold_until = 0.0
         self.reset()
 
     def reset(self):
@@ -71,7 +89,7 @@ class Chunk:
         self.refused = False
 
 
-def build_layout():
+def build_layout(clock="low"):
     """Return the poll requests and the address -> (chunk, offset) index."""
     chunks = []
     index = {}
@@ -96,10 +114,17 @@ def build_layout():
             address += offset
         for custom_group, first, count in CUSTOM:
             if custom_group == group:
+                if clock == "low" and first == CLOCK + 2:
+                    # Read the clock along with its neighbours.
+                    first, count = CLOCK, count + 2
                 chunk = Chunk(group, first, count, mirror=False)
                 chunks.append(chunk)
                 for offset in range(count):
                     index[first + offset] = (chunk, offset)
+    if clock == "fast":
+        chunk = Chunk("fast", CLOCK, 2, mirror=False)
+        chunks.append(chunk)
+        index[CLOCK], index[CLOCK + 1] = (chunk, 0), (chunk, 1)
     # One more fast request over the mirror words of FAST_AGAIN.
     spots = [index[source][0].start + index[source][1] for source in FAST_AGAIN]
     first = min(spots)
@@ -129,10 +154,12 @@ class Cache:
             raise ValueError("poll intervals must be at least 0.1 s")
         self.write_hold = float(options["write_hold"])
         self.stats_interval = float(options["stats_interval"])
-        self.chunks, self.index = build_layout()
-        self.epoch = 0
+        # YAML reads a bare `off` as False.
+        clock = "off" if options["clock"] is False else str(options["clock"])
+        if clock not in CLOCK_MODES:
+            raise ValueError(f"clock must be one of {', '.join(CLOCK_MODES)}")
+        self.chunks, self.index = build_layout(clock)
         self.pending_writes = 0
-        self.hold_until = 0.0
         self.last_reply = 0.0
         self.checked_generation = None
         self.enabled = False
@@ -166,10 +193,10 @@ class Cache:
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
 
-    def drop(self):
-        """Forget everything that was read."""
-        self.epoch += 1
-        for chunk in self.chunks:
+    def drop(self, chunks=None):
+        """Forget what was read, everything unless `chunks` are named."""
+        for chunk in self.chunks if chunks is None else chunks:
+            chunk.epoch += 1
             chunk.words = None
             chunk.due = 0.0
 
@@ -195,11 +222,25 @@ class Cache:
                 return None
             if now - chunk.time > 3 * self.intervals[chunk.group]:
                 return None
-            words.append(chunk.words[offset])
+            word = chunk.words[offset]
+            if register in (CLOCK, CLOCK + 1):
+                word = self._clock_word(chunk, register, now)
+                if word is None:
+                    return None
+            words.append(word)
         header = request[0:2] + struct.pack(
             ">HHBBB", 0, 3 + 2 * count, unit, function, 2 * count
         )
         return bytes(header) + struct.pack(f">{count}H", *words)
+
+    def _clock_word(self, chunk, register, now):
+        """One word of the clock as it reads now, or None if it cannot be told."""
+        first = CLOCK - chunk.start
+        high, low = chunk.words[first], chunk.words[first + 1]
+        if not CLOCK_ROLLOVER < low < 0x10000 - CLOCK_ROLLOVER:
+            return None
+        value = ((high << 16 | low) + int(now - chunk.time)) & 0xFFFFFFFF
+        return value >> 16 if register == CLOCK else value & 0xFFFF
 
     def client_arrived(self):
         """Polling starts with the first request of a client."""
@@ -223,15 +264,37 @@ class Cache:
         """Anything that is not a plain read may change registers."""
         return len(request) < 8 or request[7] not in (READ_HOLDING, READ_INPUT)
 
-    def write_started(self):
+    def _changed_by(self, request):
+        """The chunks a write may change."""
+        everything = self.chunks
+        if len(request) < 12 or request[6] != self.unit_id:
+            return everything
+        function, address, argument = struct.unpack(">BHH", request[7:12])
+        if function not in (0x06, 0x10):
+            return everything
+        count = 1 if function == 0x06 else argument
+        written = range(address, address + count)
+        if not written or any(r not in REMOTE_CONTROL for r in written):
+            return everything
+        holding = {self.index[r][0] for r in written if r in self.index}
+        return [c for c in everything if c.group == "fast" or c in holding]
+
+    def write_started(self, request):
+        """Drop what the write may change; returns it for write_finished()."""
         self.writes += 1
         self.pending_writes += 1
-        self.drop()
+        changed = self._changed_by(request)
+        for chunk in changed:
+            chunk.writes += 1
+        self.drop(changed)
+        return changed
 
-    def write_finished(self):
+    def write_finished(self, changed):
         self.pending_writes -= 1
-        self.hold_until = time.monotonic() + self.write_hold
-        self.drop()
+        for chunk in changed:
+            chunk.writes -= 1
+            chunk.hold_until = time.monotonic() + self.write_hold
+        self.drop(changed)
         if self._wake is not None:
             self._wake.set()
 
@@ -296,13 +359,20 @@ class Cache:
 
     async def _poll(self, chunk):
         """Read one chunk. Returns False when the device did not answer."""
-        epoch = self.epoch
+        epoch = chunk.epoch
         started = time.monotonic()
         words, exception = await self._read(chunk.start, chunk.count)
         chunk.due = max(
             started + self.intervals[chunk.group], time.monotonic() + MIN_PAUSE
         )
         if exception is not None:
+            if chunk.clock:
+                # The clock can fail on its own for a moment; ask again later.
+                self.log.warning(
+                    "poll %d+%d: exception %d", chunk.start, chunk.count, exception
+                )
+                chunk.words = None
+                return True
             if exception not in REFUSALS:
                 self.log.warning(
                     "poll %d+%d: exception %d", chunk.start, chunk.count, exception
@@ -326,7 +396,7 @@ class Cache:
         if words is None:
             return False
         # A write that arrived meanwhile makes this reading worthless.
-        if epoch == self.epoch and not self.pending_writes:
+        if epoch == chunk.epoch and not chunk.writes:
             chunk.words = words
             chunk.time = started
         else:
@@ -374,8 +444,11 @@ class Cache:
         now = time.monotonic()
         wanted = [chunk for chunk in self.chunks if not chunk.refused]
         # Blocks read before the last write are all due; fast comes first.
-        chunk = min(wanted, key=lambda c: (c.due, GROUPS.index(c.group)))
-        wait = max(chunk.due, self.hold_until) - now
+        def ready(chunk):
+            return max(chunk.due, chunk.hold_until)
+
+        chunk = min(wanted, key=lambda c: (ready(c), GROUPS.index(c.group)))
+        wait = ready(chunk) - now
         if wait > 0:
             await self._sleep(wait)
             return True

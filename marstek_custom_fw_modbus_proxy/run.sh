@@ -4,7 +4,7 @@
 set +x
 
 CONFIG_FILE=./modbus.config.yaml
-CACHE_KEYS="unit_id fast low ultra write_hold stats_interval"
+CACHE_KEYS="unit_id fast low ultra write_hold stats_interval clock"
 
 echo "Preparing to run modbus-proxy"
 
@@ -23,12 +23,17 @@ option() {
 # add_device <host> <port> <listen port> <option prefix>
 add_device() {
     local host=$1 port=$2 listen=$3 prefix=$4
-    local timeout connection_time request_gap cache key value
+    local timeout connection_time request_gap cache name key value
 
     timeout=$(option timeout "${prefix}" 10)
     connection_time=$(option connection_time "${prefix}" 0)
     request_gap=$(option request_gap "${prefix}" 0.08)
     cache=$(option cache "${prefix}" true)
+
+    name=$(bashio::config "${prefix}name" "")
+    if [ "${name}" = "null" ]; then
+        name=""
+    fi
 
     echo "Device: ${host}:${port} -> listening on 0:${listen} (timeout: ${timeout}s, connection_time: ${connection_time}s, request_gap: ${request_gap}s, cache: ${cache})"
 
@@ -41,6 +46,10 @@ add_device() {
     listen:
       bind: 0:${listen}
 EOF
+    if [ -n "${name}" ]; then
+        # Single quoted YAML: only the quote itself has to be doubled.
+        printf "    name: '%s'\n" "$(printf '%s' "${name}" | sed "s/'/''/g")" >> "${CONFIG_FILE}"
+    fi
     if [ "${cache}" = "true" ]; then
         printf '    cache:\n      enabled: true\n' >> "${CONFIG_FILE}"
         for key in ${CACHE_KEYS}; do
