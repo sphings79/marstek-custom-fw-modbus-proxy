@@ -18,7 +18,7 @@ from urllib.parse import urlparse
 from long_read import is_long_read, read_in_parts
 from priority_lock import CLIENT, PriorityLock
 
-__version__ = "1.0.0b4"
+__version__ = "1.0.0b5"
 
 # The battery's network stack needs time: it refuses a connect that follows a
 # close too closely, and a burst of connects can keep it from recovering.
@@ -364,7 +364,9 @@ class ModBus(Connection):
         reply = cache.client_request(request)
         if reply is not None:
             return reply
-        return await self._forward(request)
+        reply = await self._forward(request)
+        cache.learn(request, reply)
+        return reply
 
     async def _forward(self, request):
         """Pass a request on, in parts if the device cannot answer it in one."""

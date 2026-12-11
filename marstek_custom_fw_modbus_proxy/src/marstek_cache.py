@@ -12,6 +12,7 @@ import itertools
 import struct
 import time
 
+from long_read import INNER_WORDS
 from marstek_map import CUSTOM, MIRROR
 from priority_lock import POLL
 
@@ -241,6 +242,37 @@ class Cache:
             return None
         value = ((high << 16 | low) + int(now - chunk.time)) & 0xFFFFFFFF
         return value >> 16 if register == CLOCK else value & 0xFFFF
+
+    def learn(self, request, reply):
+        """Take over what a passed on read returned.
+
+        It is newer than the cache. Without this the next answer from memory
+        could hand a client an older value than it has already seen.
+        """
+        if not reply or len(request) < 12 or not self._usable():
+            return
+        unit, function, address, count = struct.unpack(">BBHH", request[6:12])
+        if function != READ_HOLDING or unit != self.unit_id:
+            return
+        if len(reply) != 9 + 2 * count or reply[7] != READ_HOLDING:
+            return
+        values = struct.unpack(f">{count}H", reply[9:])
+        # Only whole values: never one word of a long one.
+        first, end = address, address + count
+        while first < end and first in INNER_WORDS:
+            first += 1
+        while end > first and end in INNER_WORDS:
+            end -= 1
+        for register in range(first, end):
+            if register in (CLOCK, CLOCK + 1):
+                # Served with its age added, which a newer word would break.
+                continue
+            chunk, offset = self.index.get(register, (None, 0))
+            if chunk is None or chunk.words is None or chunk.writes:
+                continue
+            words = list(chunk.words)
+            words[offset] = values[register - address]
+            chunk.words = tuple(words)
 
     def client_arrived(self):
         """Polling starts with the first request of a client."""

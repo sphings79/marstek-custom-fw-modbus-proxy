@@ -628,3 +628,41 @@ async def test_unaffected_blocks_are_polled_during_the_pause(make):
     await asyncio.sleep(0.5)
     polled = {address for address, _ in device.requests}
     assert 20322 in polled and 20100 not in polled
+
+
+def drop_one(bridge, address):
+    """Make a read that includes `address` go to the device."""
+    bridge.cache.drop([bridge.cache.index[address][0]])
+
+
+@pytest.mark.asyncio
+async def test_a_passed_on_value_never_goes_back(make):
+    bridge, device = await make(low=60, ultra=60)
+    device.values[33002], device.values[33003] = 0, 35600
+    device.values[33000], device.values[33001] = 0, 1
+    # The fast copy of the pack voltage is missing, so the whole read passes.
+    await bridge.cache.stop()
+    drop_one(bridge, 34000)
+    await words(bridge, 20200, 100)
+    assert await words(bridge, 33000, 4) == [0, 1, 0, 35600]
+    assert bridge.cache.lookup(frame(3, 33000, 4)) is not None
+
+
+@pytest.mark.asyncio
+async def test_half_a_value_is_not_taken_over(make):
+    bridge, device = await make(low=60, ultra=60)
+    before = bridge.cache.lookup(frame(3, 33000, 2))
+    device.values[33000], device.values[33001] = 7, 8
+    for address in (33000, 33001):
+        bridge.cache.learn(frame(3, address, 1), frame(3, address, 1)[:4]
+                           + b"\x00\x05\x01\x03\x02\x00\x09")
+    assert bridge.cache.lookup(frame(3, 33000, 2)) == before
+
+
+@pytest.mark.asyncio
+async def test_a_passed_on_clock_is_not_taken_over(make):
+    bridge, _ = await make(low=60)
+    before = bridge.cache.lookup(frame(3, 48000, 2))
+    bridge.cache.learn(frame(3, 48000, 2), frame(3, 48000, 2)[:4]
+                       + b"\x00\x07\x01\x03\x04\x00\x01\x00\x02")
+    assert bridge.cache.lookup(frame(3, 48000, 2))[9:11] == before[9:11]

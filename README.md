@@ -78,6 +78,8 @@ Each option can be set per device or, as a default for all devices, globally.
   the remote control registers (42000-42021) does this only for the fast values
   and the block holding the written registers.
 - Client requests go ahead of polls.
+- What a passed on read returns is taken over into the cache, so a value never
+  goes back to an older one.
 - Polling starts with the first request of a client.
 - The battery is never asked for more than 122 registers at once, because
   control firmware before 9013 hangs from 123 on. A longer read of a client is

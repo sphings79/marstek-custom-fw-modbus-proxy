@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.0-beta.5
+
+- Fix: a read passed on to the battery could return a newer value than the cache, which then served the older one again. Passed on values are now taken over into the cache.
+
 ## 1.0.0-beta.4
 
 - Optional `name` per device. Every log line of a battery, its clients included, carries it (or the battery's address).
