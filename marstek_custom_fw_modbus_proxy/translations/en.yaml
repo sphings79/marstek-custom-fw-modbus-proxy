@@ -13,13 +13,16 @@ configuration:
     description: "Port inside the add-on; map it under Network."
   connection_time:
     name: "Delay after connect"
-    description: "Seconds to wait before the first request."
+    description: "Seconds to wait before the first request, at least 0.2."
+  request_gap:
+    name: "Pause between requests"
+    description: "Seconds between the end of one request to the battery and the next."
   timeout:
     name: "Timeout"
     description: "Seconds to wait for the battery."
   loglevel:
     name: "Log level"
-    description: "Detail of the log."
+    description: "Detail of the log. DEBUG logs every frame sent and received."
   cache:
     name: "Cache"
     description: "Poll the battery and answer clients from memory. Needs control firmware 902 or beta 9012."

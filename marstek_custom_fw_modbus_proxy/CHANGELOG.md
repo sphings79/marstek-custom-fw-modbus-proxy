@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.0-beta.3
+
+- Gentler connection handling: 0.3 s between closing and reconnecting, at least 0.2 s between connecting and the first request, 1 to 30 s pause after a failed connect.
+- New option `request_gap` (default 0.08 s) between two requests to the battery.
+- The cache opens no connection of its own before a client has asked.
+- Polls ask for at most 122 registers: control firmware before 9013 stops answering for good from 123 on.
+- Client reads of 123 to 125 registers are sent to the battery as two reads and joined again.
+
 ## 1.0.0-beta.2
 
 - The cache is on by default. Existing installations keep their stored setting.

@@ -23,19 +23,21 @@ option() {
 # add_device <host> <port> <listen port> <option prefix>
 add_device() {
     local host=$1 port=$2 listen=$3 prefix=$4
-    local timeout connection_time cache key value
+    local timeout connection_time request_gap cache key value
 
     timeout=$(option timeout "${prefix}" 10)
     connection_time=$(option connection_time "${prefix}" 0)
+    request_gap=$(option request_gap "${prefix}" 0.08)
     cache=$(option cache "${prefix}" true)
 
-    echo "Device: ${host}:${port} -> listening on 0:${listen} (timeout: ${timeout}s, connection_time: ${connection_time}s, cache: ${cache})"
+    echo "Device: ${host}:${port} -> listening on 0:${listen} (timeout: ${timeout}s, connection_time: ${connection_time}s, request_gap: ${request_gap}s, cache: ${cache})"
 
     cat >> "${CONFIG_FILE}" <<EOF
   - modbus:
       url: ${host}:${port}
       timeout: ${timeout}
       connection_time: ${connection_time}
+      request_gap: ${request_gap}
     listen:
       bind: 0:${listen}
 EOF

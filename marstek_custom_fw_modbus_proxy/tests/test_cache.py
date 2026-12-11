@@ -2,11 +2,13 @@
 
 import asyncio
 import struct
+import time
 
 import pytest
 import pytest_asyncio
 
 from marstek_cache import ALIASES, build_layout
+from long_read import INNER_WORDS
 from marstek_map import CUSTOM, MIRROR
 from modbus_proxy import ModBus
 from priority_lock import PriorityLock
@@ -41,6 +43,8 @@ class Device:
         self.requests = []
         self.mirror = True
         self.silent = False
+        # Like firmware before 9013: a long read hangs the device for good.
+        self.hung = False
         self.delay = 0.0
         self.writers = []
 
@@ -57,7 +61,10 @@ class Device:
                 head = await reader.readexactly(6)
                 data = await reader.readexactly(int.from_bytes(head[4:], "big"))
                 unit, function, address, argument = struct.unpack(">BBHH", data[:6])
-                if self.silent:
+                if function == 3 and self.version < 9013 and argument > 122:
+                    self.requests.append((address, argument))
+                    self.hung = True
+                if self.silent or self.hung:
                     continue
                 if function == 3:
                     self.requests.append((address, argument))
@@ -118,20 +125,27 @@ def full(bridge):
 async def make():
     stack = []
 
-    async def _make(device=None, wait=True, timeout=1, **cache):
+    async def _make(device=None, wait=True, timeout=1, asked=True, **cache):
         device = device or Device()
         server = await asyncio.start_server(device.handle, "127.0.0.1")
         port = server.sockets[0].getsockname()[1]
         options = {"enabled": True, "fast": 0.1, "write_hold": 0.2, **cache}
         bridge = ModBus(
             {
-                "modbus": {"url": f"127.0.0.1:{port}", "timeout": timeout},
+                "modbus": {
+                    "url": f"127.0.0.1:{port}",
+                    "timeout": timeout,
+                    # The test intervals are far below what the pause allows.
+                    "request_gap": 0,
+                },
                 "listen": {"bind": "127.0.0.1:0"},
                 "cache": options,
             }
         )
         await bridge.start()
         stack.append((bridge, server, device))
+        if asked:
+            bridge.cache.client_arrived()
         if wait:
             await until(lambda: full(bridge))
         return bridge, device
@@ -356,3 +370,101 @@ async def test_aliases_are_answered_from_their_mirrored_twin(make):
     for alias, source in ALIASES.items():
         assert await words(bridge, alias, 1) == [device.read(source)]
     assert not {(alias, 1) for alias in ALIASES} & set(device.requests)
+
+
+@pytest.mark.asyncio
+async def test_no_connection_before_the_first_client(make):
+    bridge, device = await make(wait=False, asked=False)
+    await asyncio.sleep(0.3)
+    assert not device.writers and not bridge.opened
+    await words(bridge, 30200, 1)
+    await until(lambda: full(bridge))
+
+
+@pytest.mark.asyncio
+async def test_reconnect_waits_for_the_device(make):
+    bridge, _ = await make()
+    await bridge.cache.stop()
+    await bridge.close()
+    started = time.monotonic()
+    await bridge.connect()
+    # 0.3 s after the close, then 0.2 s after the connect.
+    assert time.monotonic() - started >= 0.49
+
+
+@pytest.mark.asyncio
+async def test_failed_connect_is_not_repeated_at_once(monkeypatch):
+    attempts = []
+
+    async def refuse(*args):
+        attempts.append(time.monotonic())
+        raise ConnectionRefusedError
+
+    monkeypatch.setattr(asyncio, "open_connection", refuse)
+    bridge = ModBus({"modbus": {"url": "127.0.0.1:1"}, "listen": {"bind": ":0"}})
+    for _ in range(5):
+        assert await bridge.write_read(frame(3, 30200, 1)) is None
+    assert len(attempts) == 1
+    bridge.blocked_until = 0
+    assert await bridge.write_read(frame(3, 30200, 1)) is None
+    # The pause doubles.
+    assert len(attempts) == 2
+    assert 1.5 < bridge.blocked_until - time.monotonic() <= 2
+
+
+@pytest.mark.asyncio
+async def test_requests_to_the_device_are_spaced(make):
+    bridge, device = await make(wait=False, asked=False)
+    bridge.request_gap = 0.1
+    await words(bridge, 30200, 1)
+    started = time.monotonic()
+    await asyncio.gather(*(bridge.write_read(frame(3, 41200, 1)) for _ in range(3)))
+    assert time.monotonic() - started >= 0.29
+
+
+@pytest.mark.parametrize("version", [902, 9012])
+@pytest.mark.asyncio
+async def test_polls_never_exceed_what_the_firmware_can_send(make, version):
+    bridge, device = await make(Device(version), low=0.2, ultra=0.2)
+    await asyncio.sleep(0.5)
+    assert not device.hung
+    assert max(count for _, count in device.requests) <= 122
+    assert max(chunk.count for chunk in bridge.cache.chunks) <= 122
+    assert sum(c.group == "low" and c.mirror for c in bridge.cache.chunks) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_long_read_is_still_answered_from_memory(make):
+    bridge, device = await make(low=60)
+    assert len(await words(bridge, 20200, 125)) == 125
+    assert not device.hung
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+@pytest.mark.parametrize("count", [123, 125])
+@pytest.mark.asyncio
+async def test_long_client_read_is_split(make, enabled, count):
+    bridge, device = await make(wait=False, asked=False, enabled=enabled)
+    # Registers outside the mirror, so the request has to reach the device.
+    values = await words(bridge, 31000, count)
+    assert values == [device.read(31000 + i) for i in range(count)]
+    assert not device.hung
+    parts = [(a, n) for a, n in device.requests if 31000 <= a < 31200]
+    assert parts == [(31000, 122), (31122, count - 122)]
+
+
+@pytest.mark.asyncio
+async def test_split_does_not_cut_a_value(make):
+    bridge, device = await make(wait=False, asked=False, enabled=False)
+    inner = min(a for a in INNER_WORDS if a > 30122)
+    assert len(await words(bridge, inner - 122, 125)) == 125
+    assert device.requests == [(inner - 122, 121), (inner - 1, 4)]
+
+
+@pytest.mark.asyncio
+async def test_exception_of_one_part_reaches_the_client(make):
+    bridge, device = await make(wait=False, asked=False, enabled=False)
+    device.mirror = False
+    reply = await ask(bridge, frame(3, 20200, 125))
+    assert reply[7:] == b"\x83\x02"
+    assert not device.hung

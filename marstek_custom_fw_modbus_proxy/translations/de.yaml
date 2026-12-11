@@ -13,13 +13,16 @@ configuration:
     description: "Port im Add-on; Zuordnung unter Netzwerk."
   connection_time:
     name: "Pause nach Verbindungsaufbau"
-    description: "Sekunden Wartezeit vor der ersten Anfrage."
+    description: "Sekunden Wartezeit vor der ersten Anfrage, mindestens 0,2."
+  request_gap:
+    name: "Pause zwischen Anfragen"
+    description: "Sekunden zwischen dem Ende einer Anfrage an den Speicher und der nächsten."
   timeout:
     name: "Zeitlimit"
     description: "Sekunden, die auf den Speicher gewartet wird."
   loglevel:
     name: "Protokollstufe"
-    description: "Ausführlichkeit des Logs."
+    description: "Ausführlichkeit des Logs. DEBUG schreibt jede gesendete und empfangene Anfrage mit."
   cache:
     name: "Cache"
     description: "Speicher selbst abfragen und Clients aus dem Zwischenspeicher bedienen. Braucht Control-Firmware 902 oder Beta 9012."

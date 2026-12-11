@@ -9,14 +9,25 @@
 import asyncio
 import pathlib
 import argparse
+import time
 import warnings
 import contextlib
 import logging.config
 from urllib.parse import urlparse
 
+from long_read import is_long_read, read_in_parts
 from priority_lock import CLIENT, PriorityLock
 
-__version__ = "1.0.0b2"
+__version__ = "1.0.0b3"
+
+# The battery's network stack needs time: it refuses a connect that follows a
+# close too closely, and a burst of connects can keep it from recovering.
+SETTLE_AFTER_CLOSE = 0.3
+SETTLE_AFTER_CONNECT = 0.2
+CONNECT_BACKOFF_BASE = 1.0
+CONNECT_BACKOFF_MAX = 30.0
+# Pause between the end of one request to the device and the next one.
+DEFAULT_REQUEST_GAP = 0.08
 
 
 DEFAULT_LOG_CONFIG = {
@@ -115,6 +126,10 @@ class Connection:
             await self.close()
 
 
+class ConnectBackoff(Exception):
+    """The last connect failed and it is too early for the next one."""
+
+
 class Client(Connection):
     def __init__(self, reader, writer):
         peer = writer.get_extra_info("peername")
@@ -140,6 +155,11 @@ class ModBus(Connection):
         # Counts connections to the device: what was learnt on one says
         # nothing about the next.
         self.generation = 0
+        self.request_gap = float(modbus.get("request_gap", DEFAULT_REQUEST_GAP))
+        self.closed_at = None
+        self.finished_at = None
+        self.connect_failures = 0
+        self.blocked_until = 0.0
         self.cache = None
         cache = config.get("cache") or {}
         if cache.get("enabled"):
@@ -164,19 +184,50 @@ class ModBus(Connection):
     async def close(self):
         if self.cache is not None:
             self.cache.drop()
-        await super().close()
+        if self.writer is None:
+            return
+        try:
+            await super().close()
+        finally:
+            self.closed_at = time.monotonic()
 
     async def __aexit__(self, exc_type, exc_value, tb):
         if self.cache is not None:
             await self.cache.stop()
         await self.close()
 
+    @staticmethod
+    async def _wait_since(moment, seconds):
+        """Sleep until `seconds` have passed since `moment`."""
+        if moment is not None:
+            remaining = moment + seconds - time.monotonic()
+            if remaining > 0:
+                await asyncio.sleep(remaining)
+
     async def connect(self):
-        if not self.opened:
+        if self.opened:
+            return
+        remaining = self.blocked_until - time.monotonic()
+        if remaining > 0:
+            raise ConnectBackoff(f"next connect in {remaining:.1f} s")
+        # A connection the device closed is still ours to release.
+        await self.close()
+        await self._wait_since(self.closed_at, SETTLE_AFTER_CLOSE)
+        try:
             await asyncio.wait_for(self.open(), self.timeout)
-            if self.connection_time > 0:
-                self.log.info("delay after connect: %s", self.connection_time)
-                await asyncio.sleep(self.connection_time)
+        except Exception:
+            self.connect_failures += 1
+            delay = min(
+                CONNECT_BACKOFF_MAX,
+                CONNECT_BACKOFF_BASE * 2 ** min(self.connect_failures - 1, 10),
+            )
+            self.blocked_until = time.monotonic() + delay
+            self.log.warning("connect failed, next attempt in %.0f s", delay)
+            raise
+        self.connect_failures = 0
+        delay = max(self.connection_time, SETTLE_AFTER_CONNECT)
+        self.log.info("delay after connect: %s", delay)
+        await asyncio.sleep(delay)
 
     async def _read(self):
         """Read a ModBus TCP reply, tolerating a wrong length on exception frames.
@@ -235,8 +286,12 @@ class ModBus(Connection):
             for i in range(attempts):
                 try:
                     await self.connect()
-                    coro = self._write_read(data)
-                    reply = await asyncio.wait_for(coro, self.timeout)
+                    await self._wait_since(self.finished_at, self.request_gap)
+                    try:
+                        coro = self._write_read(data)
+                        reply = await asyncio.wait_for(coro, self.timeout)
+                    finally:
+                        self.finished_at = time.monotonic()
                     if self.cache is not None:
                         self.cache.device_replied()
                     return reply
@@ -245,6 +300,9 @@ class ModBus(Connection):
                     # request.
                     await self.close()
                     raise
+                except ConnectBackoff as error:
+                    self.log.debug("not connecting: %s", error)
+                    break
                 except Exception as error:
                     self.log.error(
                         "write_read error [%s/%s]: %r", i + 1, attempts, error
@@ -291,7 +349,8 @@ class ModBus(Connection):
         """Answer one client request, from the cache or from the device."""
         cache = self.cache
         if cache is None:
-            return await self.write_read(request)
+            return await self._forward(request)
+        cache.client_arrived()
         if cache.is_write(request):
             cache.client_requests += 1
             cache.write_started()
@@ -302,6 +361,12 @@ class ModBus(Connection):
         reply = cache.client_request(request)
         if reply is not None:
             return reply
+        return await self._forward(request)
+
+    async def _forward(self, request):
+        """Pass a request on, in parts if the device cannot answer it in one."""
+        if is_long_read(request):
+            return await read_in_parts(request, self.write_read)
         return await self.write_read(request)
 
     async def start(self):

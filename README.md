@@ -39,6 +39,8 @@ Each option can be set per device or, as a default for all devices, globally.
 
 | option | default | meaning |
 |---|---|---|
+| `connection_time` | `0.2` | seconds between connecting and the first request, at least 0.2 |
+| `request_gap` | `0.08` | seconds between two requests to the battery |
 | `cache` | `true` | poll the battery and answer from memory |
 | `unit_id` | `1` | unit id that is polled and served from the cache |
 | `fast` | `1` | seconds between polls of power, state of charge and the like |
@@ -65,6 +67,15 @@ Each option can be set per device or, as a default for all devices, globally.
 - Writes go to the device at once. The cache is emptied, polls already running
   are thrown away, and everything is read again after `write_hold`.
 - Client requests go ahead of polls.
+- Polling starts with the first request of a client.
+- The battery is never asked for more than 122 registers at once, because
+  control firmware before 9013 hangs from 123 on. A longer read of a client is
+  answered from the cache or sent as two reads, with or without the cache.
+
+The connection to the battery is handled with care, with or without the cache:
+0.3 s between closing and reconnecting, a 1 to 30 s pause after a failed
+connect, and `request_gap` between requests. To see every frame, set
+`loglevel` to `DEBUG`.
 
 Changes made past the proxy (the Marstek app, a client connected directly to
 the battery) show up with the next poll, so after up to `ultra` seconds for

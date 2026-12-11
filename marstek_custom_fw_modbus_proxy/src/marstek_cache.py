@@ -17,7 +17,11 @@ from priority_lock import POLL
 
 GROUPS = ("fast", "low", "ultra")
 VERSION_REGISTER = 30200
-MAX_WORDS = 125
+# Longest read ever sent to the device. Control firmware before 9013 copies the
+# reply with an 8 bit index: from 123 registers on it stops answering for good.
+MAX_WORDS = 122
+# Longest read the protocol allows; answering that from memory is harmless.
+MAX_REPLY_WORDS = 125
 READ_HOLDING = 0x03
 READ_INPUT = 0x04
 # Exception codes that mean "this build does not serve that", as opposed to busy.
@@ -132,9 +136,11 @@ class Cache:
         self.last_reply = 0.0
         self.checked_generation = None
         self.enabled = False
+        self.asked = False
         self._tid = itertools.count(1)
         self._tasks = []
         self._wake = None
+        self._stopping = False
         self._reset_stats()
 
     # -- life cycle ---------------------------------------------------------
@@ -143,11 +149,17 @@ class Cache:
         if self._tasks:
             return
         self._wake = asyncio.Event()
+        self._stopping = False
         self._tasks = [asyncio.ensure_future(self._poll_forever())]
         if self.stats_interval > 0:
             self._tasks.append(asyncio.ensure_future(self._log_forever()))
 
     async def stop(self):
+        # Before Python 3.12 wait_for() can swallow a cancellation, so the poll
+        # loop is told to end as well.
+        self._stopping = True
+        if self._wake is not None:
+            self._wake.set()
         tasks, self._tasks = self._tasks, []
         for task in tasks:
             task.cancel()
@@ -170,7 +182,7 @@ class Cache:
         unit, function, address, count = struct.unpack(">BBHH", request[6:12])
         if function != READ_HOLDING or unit != self.unit_id:
             return None
-        if not 1 <= count <= MAX_WORDS or not self._usable():
+        if not 1 <= count <= MAX_REPLY_WORDS or not self._usable():
             return None
         now = time.monotonic()
         # A device that stopped answering must not be spoken for.
@@ -188,6 +200,13 @@ class Cache:
             ">HHBBB", 0, 3 + 2 * count, unit, function, 2 * count
         )
         return bytes(header) + struct.pack(f">{count}H", *words)
+
+    def client_arrived(self):
+        """Polling starts with the first request of a client."""
+        if not self.asked:
+            self.asked = True
+            if self._wake is not None:
+                self._wake.set()
 
     def client_request(self, request):
         """Count a request and return the cached reply, if there is one."""
@@ -323,7 +342,7 @@ class Cache:
 
     async def _poll_forever(self):
         backoff = 0.0
-        while True:
+        while not self._stopping:
             try:
                 answered = await self._poll_once()
             except asyncio.CancelledError:
@@ -341,6 +360,9 @@ class Cache:
     async def _poll_once(self):
         """One step of the poll loop. Returns False when the device is silent."""
         bridge = self.bridge
+        if not self.asked:
+            await self._sleep(1.0)
+            return True
         if not bridge.opened or self.checked_generation != bridge.generation:
             return await self._check_version()
         if not self.enabled:
