@@ -70,35 +70,32 @@ listen_port() {
     fi
 }
 
-if bashio::config.has_value 'devices'; then
-    # Ports set by hand stay; the others get the next free one from 502 on.
-    taken=" "
-    for i in $(bashio::config 'devices|keys'); do
-        taken="${taken}$(listen_port "${i}") "
-    done
-    next=502
-    for i in $(bashio::config 'devices|keys'); do
-        listen=$(listen_port "${i}")
-        if [ -z "${listen}" ]; then
-            while [[ "${taken}" == *" ${next} "* ]]; do
-                next=$((next + 1))
-            done
-            listen=${next}
-            next=$((next + 1))
-        fi
-        add_device \
-            "$(bashio::config "devices[${i}].upstreamhost")" \
-            "$(option upstreamport "devices[${i}]." 502)" \
-            "${listen}" \
-            "devices[${i}]."
-    done
-else
-    add_device \
-        "$(bashio::config 'upstreamhost')" \
-        "$(bashio::config 'upstreamport')" \
-        "$(bashio::config 'listenport')" \
-        ""
+if ! bashio::config.has_value 'devices'; then
+    echo "No battery configured: add one under 'devices' on the configuration page."
+    exit 1
 fi
+
+# Ports set by hand stay; the others get the next free one from 502 on.
+taken=" "
+for i in $(bashio::config 'devices|keys'); do
+    taken="${taken}$(listen_port "${i}") "
+done
+next=502
+for i in $(bashio::config 'devices|keys'); do
+    listen=$(listen_port "${i}")
+    if [ -z "${listen}" ]; then
+        while [[ "${taken}" == *" ${next} "* ]]; do
+            next=$((next + 1))
+        done
+        listen=${next}
+        next=$((next + 1))
+    fi
+    add_device \
+        "$(bashio::config "devices[${i}].upstreamhost")" \
+        "$(option upstreamport "devices[${i}]." 502)" \
+        "${listen}" \
+        "devices[${i}]."
+done
 
 cat >> "${CONFIG_FILE}" <<EOF
 logging:

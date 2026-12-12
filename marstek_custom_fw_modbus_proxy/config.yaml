@@ -1,6 +1,6 @@
 name: "Marstek Custom FW Modbus Proxy"
 description: "Modbus TCP proxy that serves a Marstek Venus D with custom firmware from a cache"
-version: "1.0.0-beta.6"
+version: "1.0.0-beta.7"
 slug: "marstek_custom_fw_modbus_proxy"
 url: "https://github.com/sphings79/marstek-custom-fw-modbus-proxy"
 arch:
@@ -10,9 +10,6 @@ startup: services
 init: false
 options:
   devices: []
-  upstreamhost: "192.168.1.100"
-  upstreamport: 502
-  listenport: 502
   connection_time: 0.2
   request_gap: 0.08
   timeout: 10
@@ -42,10 +39,6 @@ schema:
       write_hold: float(0,60)?
       stats_interval: int(0,86400)?
       clock: list(low|fast|off)?
-  upstreamhost: str?
-  upstreamport: int?
-  listenport: int?
-  name: str?
   connection_time: float?
   request_gap: float(0,1)?
   timeout: int?
@@ -69,12 +62,12 @@ ports:
   509/tcp: null
   510/tcp: null
 ports_description:
-  502/tcp: "Modbus listen port (first device)"
-  503/tcp: "Modbus listen port (additional device)"
-  504/tcp: "Modbus listen port (additional device)"
-  505/tcp: "Modbus listen port (additional device)"
-  506/tcp: "Modbus listen port (additional device)"
-  507/tcp: "Modbus listen port (additional device)"
-  508/tcp: "Modbus listen port (additional device)"
-  509/tcp: "Modbus listen port (additional device)"
-  510/tcp: "Modbus listen port (additional device)"
+  502/tcp: "Modbus port of the proxy (first device)"
+  503/tcp: "Modbus port of the proxy (additional device)"
+  504/tcp: "Modbus port of the proxy (additional device)"
+  505/tcp: "Modbus port of the proxy (additional device)"
+  506/tcp: "Modbus port of the proxy (additional device)"
+  507/tcp: "Modbus port of the proxy (additional device)"
+  508/tcp: "Modbus port of the proxy (additional device)"
+  509/tcp: "Modbus port of the proxy (additional device)"
+  510/tcp: "Modbus port of the proxy (additional device)"

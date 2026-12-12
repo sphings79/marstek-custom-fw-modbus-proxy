@@ -1,17 +1,17 @@
 configuration:
   devices:
     name: "Devices"
-    description: "Several batteries; replaces the single device below. Each entry may carry the same options."
+    description: "One entry per battery. The settings below apply to every battery unless its entry says otherwise."
     fields:
       upstreamhost:
         name: "Battery address"
         description: "IP address of the battery."
       upstreamport:
         name: "Battery port"
-        description: "Empty: as set below, else 502."
+        description: "Empty: 502."
       listenport:
-        name: "Listen port"
-        description: "Port inside the add-on; map it under Network. Empty: the next free one from 502."
+        name: "Proxy port (internal)"
+        description: "Port inside the add-on on which the proxy serves this battery; mapped to the outside under Network. Empty: the next free one from 502."
       name:
         name: "Name"
         description: "Shown in every log line of this battery; without it the address is shown."
@@ -48,18 +48,6 @@ configuration:
       clock:
         name: "Device clock"
         description: "low: read with the slow values; fast: one more request every second; off: always ask the battery. Empty: as set below."
-  upstreamhost:
-    name: "Battery address"
-    description: "IP address of the battery."
-  upstreamport:
-    name: "Battery port"
-    description: "Modbus TCP port of the battery."
-  listenport:
-    name: "Listen port"
-    description: "Port inside the add-on; map it under Network."
-  name:
-    name: "Name"
-    description: "Shown in every log line of this battery; without it the address is shown."
   connection_time:
     name: "Delay after connect"
     description: "Seconds to wait before the first request, at least 0.2."

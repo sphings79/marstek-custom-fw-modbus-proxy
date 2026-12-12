@@ -19,7 +19,7 @@ With any other firmware every request is passed on to the device.
 1. In Home Assistant add this repository to the add-on store:
    `https://github.com/sphings79/marstek-custom-fw-modbus-proxy`
 2. Install **Marstek Custom FW Modbus Proxy**.
-3. Set up your devices, map the ports, start the add-on.
+3. Add each battery under `devices`, map the ports, start the add-on.
 
 ```yaml
 devices:

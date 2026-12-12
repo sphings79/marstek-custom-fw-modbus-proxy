@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.0-beta.7
+
+- **Breaking:** every battery is now an entry under `devices`. The single device fields below the list are gone, so after the update add your battery there.
+- The listen port is now called "proxy port (internal)".
+
 ## 1.0.0-beta.6
 
 - Translated labels and descriptions for the fields of an additional device.
