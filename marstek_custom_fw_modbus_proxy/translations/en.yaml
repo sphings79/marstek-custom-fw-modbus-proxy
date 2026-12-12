@@ -2,6 +2,52 @@ configuration:
   devices:
     name: "Devices"
     description: "Several batteries; replaces the single device below. Each entry may carry the same options."
+    fields:
+      upstreamhost:
+        name: "Battery address"
+        description: "IP address of the battery."
+      upstreamport:
+        name: "Battery port"
+        description: "Empty: as set below, else 502."
+      listenport:
+        name: "Listen port"
+        description: "Port inside the add-on; map it under Network. Empty: the next free one from 502."
+      name:
+        name: "Name"
+        description: "Shown in every log line of this battery; without it the address is shown."
+      connection_time:
+        name: "Delay after connect"
+        description: "Seconds to wait before the first request, at least 0.2. Empty: as set below."
+      request_gap:
+        name: "Pause between requests"
+        description: "Seconds between the end of one request to the battery and the next. Empty: as set below."
+      timeout:
+        name: "Timeout"
+        description: "Seconds to wait for the battery. Empty: as set below."
+      cache:
+        name: "Cache"
+        description: "Poll the battery and answer clients from memory. Needs control firmware 902 or beta 9012. Empty: as set below."
+      unit_id:
+        name: "Unit ID"
+        description: "Modbus unit ID served from the cache. Empty: as set below."
+      fast:
+        name: "Fast interval"
+        description: "Seconds between polls of power, state of charge and the like. Empty: as set below."
+      low:
+        name: "Slow interval"
+        description: "Seconds between polls of the slower values. Empty: as set below."
+      ultra:
+        name: "Very slow interval"
+        description: "Seconds between polls of versions and settings. Empty: as set below."
+      write_hold:
+        name: "Pause after writing"
+        description: "Seconds after a write during which nothing is cached. Empty: as set below."
+      stats_interval:
+        name: "Statistics interval"
+        description: "Seconds between statistics in the log, 0 for none. Empty: as set below."
+      clock:
+        name: "Device clock"
+        description: "low: read with the slow values; fast: one more request every second; off: always ask the battery. Empty: as set below."
   upstreamhost:
     name: "Battery address"
     description: "IP address of the battery."

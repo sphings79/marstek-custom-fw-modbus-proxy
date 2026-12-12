@@ -61,12 +61,35 @@ EOF
     fi
 }
 
+# listen_port <index>: the entry's own listen port, empty when not set.
+listen_port() {
+    local value
+    value=$(bashio::config "devices[${1}].listenport" "")
+    if [ "${value}" != "null" ]; then
+        echo "${value}"
+    fi
+}
+
 if bashio::config.has_value 'devices'; then
+    # Ports set by hand stay; the others get the next free one from 502 on.
+    taken=" "
     for i in $(bashio::config 'devices|keys'); do
+        taken="${taken}$(listen_port "${i}") "
+    done
+    next=502
+    for i in $(bashio::config 'devices|keys'); do
+        listen=$(listen_port "${i}")
+        if [ -z "${listen}" ]; then
+            while [[ "${taken}" == *" ${next} "* ]]; do
+                next=$((next + 1))
+            done
+            listen=${next}
+            next=$((next + 1))
+        fi
         add_device \
             "$(bashio::config "devices[${i}].upstreamhost")" \
-            "$(bashio::config "devices[${i}].upstreamport")" \
-            "$(bashio::config "devices[${i}].listenport")" \
+            "$(option upstreamport "devices[${i}]." 502)" \
+            "${listen}" \
             "devices[${i}]."
     done
 else

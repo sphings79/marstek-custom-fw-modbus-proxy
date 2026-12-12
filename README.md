@@ -38,6 +38,8 @@ devices:
 ## Options
 
 Each option can be set per device or, as a default for all devices, globally.
+In `devices` only `upstreamhost` is required. `upstreamport` defaults to 502,
+`listenport` to the next free port from 502.
 
 | option | default | meaning |
 |---|---|---|
@@ -47,9 +49,9 @@ Each option can be set per device or, as a default for all devices, globally.
 | `cache` | `true` | poll the battery and answer from memory |
 | `unit_id` | `1` | unit id that is polled and served from the cache |
 | `fast` | `1` | seconds between polls of power, state of charge and the like |
-| `low` | `60` | seconds between polls of the slower values |
-| `ultra` | `300` | seconds between polls of versions and settings |
-| `write_hold` | `1` | seconds after a write during which nothing is cached |
+| `low` | `15` | seconds between polls of the slower values |
+| `ultra` | `100` | seconds between polls of versions and settings |
+| `write_hold` | `0.3` | seconds after a write during which nothing is cached |
 | `stats_interval` | `300` | seconds between statistics in the log, `0` for none |
 | `clock` | `low` | how the clock is polled: `low`, `fast` or `off` |
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.0-beta.6
+
+- Translated labels and descriptions for the fields of an additional device.
+- In `devices`, `upstreamport` and `listenport` may be left empty; the listen port is then the next free one from 502.
+- New installations start with `low` 15, `ultra` 100 and `write_hold` 0.3.
+
 ## 1.0.0-beta.5
 
 - Fix: a read passed on to the battery could return a newer value than the cache, which then served the older one again. Passed on values are now taken over into the cache.

@@ -1,6 +1,6 @@
 name: "Marstek Custom FW Modbus Proxy"
 description: "Modbus TCP proxy that serves a Marstek Venus D with custom firmware from a cache"
-version: "1.0.0-beta.5"
+version: "1.0.0-beta.6"
 slug: "marstek_custom_fw_modbus_proxy"
 url: "https://github.com/sphings79/marstek-custom-fw-modbus-proxy"
 arch:
@@ -20,16 +20,16 @@ options:
   cache: true
   unit_id: 1
   fast: 1
-  low: 60
-  ultra: 300
-  write_hold: 1
+  low: 15
+  ultra: 100
+  write_hold: 0.3
   stats_interval: 300
   clock: "low"
 schema:
   devices:
     - upstreamhost: str
-      upstreamport: int
-      listenport: int
+      upstreamport: int?
+      listenport: int?
       name: str?
       connection_time: float?
       request_gap: float(0,1)?

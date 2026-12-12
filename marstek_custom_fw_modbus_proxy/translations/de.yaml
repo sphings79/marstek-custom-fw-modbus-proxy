@@ -2,6 +2,52 @@ configuration:
   devices:
     name: "Geräte"
     description: "Mehrere Speicher; ersetzt das einzelne Gerät darunter. Jeder Eintrag kann dieselben Optionen haben."
+    fields:
+      upstreamhost:
+        name: "Adresse des Speichers"
+        description: "IP-Adresse des Speichers."
+      upstreamport:
+        name: "Port des Speichers"
+        description: "Leer: wie unten eingestellt, sonst 502."
+      listenport:
+        name: "Lausch-Port"
+        description: "Port im Add-on; Zuordnung unter Netzwerk. Leer: der nächste freie ab 502."
+      name:
+        name: "Name"
+        description: "Steht in jeder Log-Zeile dieses Speichers; ohne Namen steht dort die Adresse."
+      connection_time:
+        name: "Pause nach Verbindungsaufbau"
+        description: "Sekunden Wartezeit vor der ersten Anfrage, mindestens 0,2. Leer: wie unten eingestellt."
+      request_gap:
+        name: "Pause zwischen Anfragen"
+        description: "Sekunden zwischen dem Ende einer Anfrage an den Speicher und der nächsten. Leer: wie unten eingestellt."
+      timeout:
+        name: "Zeitlimit"
+        description: "Sekunden, die auf den Speicher gewartet wird. Leer: wie unten eingestellt."
+      cache:
+        name: "Cache"
+        description: "Speicher selbst abfragen und Clients aus dem Zwischenspeicher bedienen. Braucht Control-Firmware 902 oder Beta 9012. Leer: wie unten eingestellt."
+      unit_id:
+        name: "Unit-ID"
+        description: "Modbus-Unit-ID, die aus dem Cache bedient wird. Leer: wie unten eingestellt."
+      fast:
+        name: "Schneller Takt"
+        description: "Sekunden zwischen Abfragen von Leistung, Ladestand und Ähnlichem. Leer: wie unten eingestellt."
+      low:
+        name: "Langsamer Takt"
+        description: "Sekunden zwischen Abfragen der trägeren Werte. Leer: wie unten eingestellt."
+      ultra:
+        name: "Sehr langsamer Takt"
+        description: "Sekunden zwischen Abfragen von Versionen und Einstellungen. Leer: wie unten eingestellt."
+      write_hold:
+        name: "Pause nach Schreiben"
+        description: "Sekunden nach einem Schreibzugriff, in denen nichts zwischengespeichert wird. Leer: wie unten eingestellt."
+      stats_interval:
+        name: "Statistik-Intervall"
+        description: "Sekunden zwischen Statistikzeilen im Log, 0 schaltet sie ab. Leer: wie unten eingestellt."
+      clock:
+        name: "Geräteuhr"
+        description: "low: mit den langsamen Werten lesen; fast: jede Sekunde eine Anfrage mehr; off: immer den Speicher fragen. Leer: wie unten eingestellt."
   upstreamhost:
     name: "Adresse des Speichers"
     description: "IP-Adresse des Speichers."

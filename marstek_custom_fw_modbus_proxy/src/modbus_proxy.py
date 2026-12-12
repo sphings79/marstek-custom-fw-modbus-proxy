@@ -18,7 +18,7 @@ from urllib.parse import urlparse
 from long_read import is_long_read, read_in_parts
 from priority_lock import CLIENT, PriorityLock
 
-__version__ = "1.0.0b5"
+__version__ = "1.0.0b6"
 
 # The battery's network stack needs time: it refuses a connect that follows a
 # close too closely, and a burst of connects can keep it from recovering.
