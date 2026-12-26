@@ -183,7 +183,7 @@ def test_layout_is_complete_and_safe():
                     assert not (38000 <= source + i <= 39014)
                 address += 1
     assert (48000 in index, 48011 in index, 48014 in index) == (True, False, False)
-    assert sum(count for _, _, count in CUSTOM) == 62
+    assert sum(count for _, _, count in CUSTOM) == 78
 
 
 @pytest.mark.asyncio
@@ -703,6 +703,38 @@ async def test_a_new_register_is_tried_again_after_a_reconnect(make):
     device.missing = set()
     await bridge.close()
     await until(lambda: cached(bridge, 20045))
+
+
+@pytest.mark.asyncio
+async def test_registers_of_9024_come_from_memory(make):
+    bridge, device = await make(low=60, ultra=60)
+    device.requests.clear()
+    assert await words(bridge, 20045, 15) == [device.read(a) for a in range(20045, 20060)]
+    assert await words(bridge, 48019, 3) == [device.read(a) for a in range(48019, 48022)]
+    assert not {20046, 48020} & {address for address, _ in device.requests}
+    assert bridge.cache.hits == 2
+
+
+@pytest.mark.asyncio
+async def test_a_written_charge_limit_is_read_back(make):
+    bridge, _ = await make(low=60, ultra=60)
+    await ask(bridge, frame(6, 48020, 90))
+    assert await words(bridge, 48020, 1) == [90]
+    await until(lambda: cached(bridge, 48020))
+    assert await words(bridge, 48020, 1) == [90]
+
+
+@pytest.mark.asyncio
+async def test_firmware_before_9024_keeps_the_rest(make, caplog):
+    device = Device()
+    device.missing = {*range(20046, 20060), 48020, 48021}
+    with caplog.at_level("INFO"):
+        bridge, _ = await make(device, wait=False)
+        index = bridge.cache.index
+        await until(lambda: index[20046][0].refused and index[48020][0].refused)
+        await until(lambda: cached(bridge, 20045) and cached(bridge, 48019))
+    assert not cached(bridge, 20046) and not cached(bridge, 48020)
+    assert not [r for r in caplog.records if r.levelname in ("WARNING", "ERROR")]
 
 
 @pytest.mark.parametrize("clock", ["low", "off"])

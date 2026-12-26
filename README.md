@@ -61,11 +61,15 @@ port. The port stays taken, so the ports of the other devices do not change.
 ## How the cache works
 
 - On its own the proxy reads only register 30200, the mirror block (20100,
-  20200, 20600) and the custom registers 20000-20045, 48002-48010, 48012-48013
-  and 48015-48019. Nothing with side effects is ever touched.
+  20200, 20600) and the custom registers 20000-20059, 48002-48010, 48012-48013
+  and 48015-48021. Nothing with side effects is ever touched.
 - The custom registers are polled at the `fast` rate, 48012-48013 at the `low`
   rate. 20045 (control firmware 9021 on) and 48019 (9022 on) are read along
   with their neighbours; a firmware that refuses one is read without it.
+- Days and cycles since each pack was full (20046-20059) and the charge limit
+  per pack (48020/48021), both from control firmware 9024 on, are two requests
+  of their own at the `ultra` rate. Older firmware refuses them once per
+  connection and the rest is cached as before.
 - Clients may ask for original, mirror or custom addresses. A read is answered
   from memory only if **every** requested word is there; otherwise it goes to
   the device unchanged.

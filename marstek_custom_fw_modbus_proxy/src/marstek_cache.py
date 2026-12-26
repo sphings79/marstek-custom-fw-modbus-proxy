@@ -13,7 +13,7 @@ import struct
 import time
 
 from long_read import INNER_WORDS
-from marstek_map import CUSTOM, MIRROR, OPTIONAL
+from marstek_map import CUSTOM, MIRROR, NEWER, OPTIONAL
 from priority_lock import POLL
 
 GROUPS = ("fast", "low", "ultra")
@@ -424,7 +424,9 @@ class Cache:
                 )
                 self.drop()
                 return False
-            self.log.warning(
+            # Older firmware refusing a newer block is nothing to warn about.
+            report = self.log.info if chunk.start in NEWER else self.log.warning
+            report(
                 "poll %d+%d refused with exception %d, not asking again until "
                 "reconnected",
                 chunk.start,

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.1
+
+- The registers of control firmware 9024 are answered from the cache, polled at the `ultra` rate: days and charge cycles since each pack was last full (20046-20059) and the charge limit per pack with its restart offset (48020/48021). Older firmware is read as before.
+
 ## 1.0.0
 
 First final release.

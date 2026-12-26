@@ -355,12 +355,18 @@ MIRROR = {
 # (group, first register, words) of the custom registers
 CUSTOM = (
     ("fast", 20000, 46),
+    ("ultra", 20046, 14),
     ("fast", 48002, 9),
     ("low", 48012, 2),
     ("fast", 48015, 5),
+    ("ultra", 48020, 2),
 )
 
 # Registers only newer control firmware has: 20045 (balancing mask, 9021 on) and
 # 48019 (balancing hold power, 9022 on). Each is the last word of its request,
 # which is read without it when the device refuses it.
 OPTIONAL = (20045, 48019)
+
+# First registers of the requests only control firmware 9024 on serves: days and
+# cycles since each pack was full (20046), charge limit per pack (48020).
+NEWER = (20046, 48020)
