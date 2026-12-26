@@ -15,9 +15,9 @@ configuration:
       name:
         name: "Name"
         description: "Shown in every log line of this battery; without it the address is shown."
-      disabled:
-        name: "Disabled"
-        description: "The battery is not contacted and its port stays unused; the ports of the others do not change. Empty: enabled."
+      status:
+        name: "Status"
+        description: "disabled: the battery is not contacted and its port stays unused; the ports of the others do not change. Empty: enabled."
       connection_time:
         name: "Delay after connect"
         description: "Seconds to wait before the first request, at least 0.2. Empty: as set below."

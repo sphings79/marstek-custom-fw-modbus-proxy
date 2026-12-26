@@ -92,7 +92,7 @@ for i in $(bashio::config 'devices|keys'); do
         next=$((next + 1))
     fi
     # A disabled entry still takes its port, so that no other port moves.
-    if [ "$(bashio::config "devices[${i}].disabled")" = "true" ]; then
+    if [ "$(bashio::config "devices[${i}].status")" = "disabled" ]; then
         echo "Disabled: $(bashio::config "devices[${i}].upstreamhost") (port ${listen} stays unused)"
         continue
     fi

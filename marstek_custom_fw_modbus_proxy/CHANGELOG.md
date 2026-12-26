@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.0-beta.9
+
+- **Breaking:** the switch `disabled` is now the choice `status` (`enabled` or `disabled`), so the device list reads "disabled" instead of "true". Set a disabled battery again after the update, or it is contacted.
+
 ## 1.0.0-beta.8
 
 - New per device option `disabled`: the battery is left alone, its port stays reserved and the other ports do not move.

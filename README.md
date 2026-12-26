@@ -41,7 +41,7 @@ Each option can be set per device or, as a default for all devices, globally.
 In `devices` only `upstreamhost` is required. `upstreamport` defaults to 502,
 `listenport` to the next free port from 502.
 
-A device with `disabled: true` is not contacted and nothing listens on its
+A device with `status: disabled` is not contacted and nothing listens on its
 port. The port stays taken, so the ports of the other devices do not change.
 
 | option | default | meaning |
