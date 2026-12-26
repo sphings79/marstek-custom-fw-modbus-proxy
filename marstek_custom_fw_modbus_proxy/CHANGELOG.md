@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.0
+
+First final release.
+
+- Corrected help text of the device clock option: `low` and `fast` both read the clock along with the fast values, without an extra request.
+
 ## 1.0.0-beta.9
 
 - **Breaking:** the switch `disabled` is now the choice `status` (`enabled` or `disabled`), so the device list reads "disabled" instead of "true". Set a disabled battery again after the update, or it is contacted.

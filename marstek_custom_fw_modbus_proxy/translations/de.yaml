@@ -50,7 +50,7 @@ configuration:
         description: "Sekunden zwischen Statistikzeilen im Log, 0 schaltet sie ab. Leer: wie unten eingestellt."
       clock:
         name: "Geräteuhr"
-        description: "low: mit den langsamen Werten lesen; fast: jede Sekunde eine Anfrage mehr; off: immer den Speicher fragen. Leer: wie unten eingestellt."
+        description: "low und fast: zusammen mit den schnellen Werten lesen, ohne zusätzliche Anfrage; off: immer den Speicher fragen. Leer: wie unten eingestellt."
   connection_time:
     name: "Pause nach Verbindungsaufbau"
     description: "Sekunden Wartezeit vor der ersten Anfrage, mindestens 0,2."
@@ -83,7 +83,7 @@ configuration:
     description: "Sekunden nach einem Schreibzugriff, in denen nichts zwischengespeichert wird."
   clock:
     name: "Geräteuhr"
-    description: "low: mit den langsamen Werten lesen; fast: jede Sekunde eine Anfrage mehr; off: immer den Speicher fragen."
+    description: "low und fast: zusammen mit den schnellen Werten lesen, ohne zusätzliche Anfrage; off: immer den Speicher fragen."
   stats_interval:
     name: "Statistik-Intervall"
     description: "Sekunden zwischen Statistikzeilen im Log, 0 schaltet sie ab."

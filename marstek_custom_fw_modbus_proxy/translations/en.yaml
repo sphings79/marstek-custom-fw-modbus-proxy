@@ -50,7 +50,7 @@ configuration:
         description: "Seconds between statistics in the log, 0 for none. Empty: as set below."
       clock:
         name: "Device clock"
-        description: "low: read with the slow values; fast: one more request every second; off: always ask the battery. Empty: as set below."
+        description: "low and fast: read along with the fast values, without an extra request; off: always ask the battery. Empty: as set below."
   connection_time:
     name: "Delay after connect"
     description: "Seconds to wait before the first request, at least 0.2."
@@ -83,7 +83,7 @@ configuration:
     description: "Seconds after a write during which nothing is cached."
   clock:
     name: "Device clock"
-    description: "low: read with the slow values; fast: one more request every second; off: always ask the battery."
+    description: "low and fast: read along with the fast values, without an extra request; off: always ask the battery."
   stats_interval:
     name: "Statistics interval"
     description: "Seconds between statistics in the log, 0 for none."
