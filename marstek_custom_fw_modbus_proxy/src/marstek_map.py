@@ -354,8 +354,13 @@ MIRROR = {
 
 # (group, first register, words) of the custom registers
 CUSTOM = (
-    ("fast", 20000, 45),
-    ("low", 48002, 9),
+    ("fast", 20000, 46),
+    ("fast", 48002, 9),
     ("low", 48012, 2),
-    ("low", 48015, 4),
+    ("fast", 48015, 5),
 )
+
+# Registers only newer control firmware has: 20045 (balancing mask, 9021 on) and
+# 48019 (balancing hold power, 9022 on). Each is the last word of its request,
+# which is read without it when the device refuses it.
+OPTIONAL = (20045, 48019)

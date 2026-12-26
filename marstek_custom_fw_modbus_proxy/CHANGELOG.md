@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.0-beta.8
+
+- New per device option `disabled`: the battery is left alone, its port stays reserved and the other ports do not move.
+- 20045 (balancing mask) and 48019 (balancing hold power) are answered from the cache. Firmware without them is read as before.
+- The custom registers from 48002 on, among them the calibration status (48017) and force charge (48007), are now polled at the `fast` rate. This is two more requests per second and battery.
+- `clock: low` and `clock: fast` now do the same.
+
 ## 1.0.0-beta.7
 
 - **Breaking:** every battery is now an entry under `devices`. The single device fields below the list are gone, so after the update add your battery there.

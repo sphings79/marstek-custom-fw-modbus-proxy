@@ -15,6 +15,9 @@ configuration:
       name:
         name: "Name"
         description: "Steht in jeder Log-Zeile dieses Speichers; ohne Namen steht dort die Adresse."
+      disabled:
+        name: "Deaktiviert"
+        description: "Speicher wird nicht angesprochen und sein Port bleibt ungenutzt; die Ports der anderen ändern sich nicht. Leer: aktiv."
       connection_time:
         name: "Pause nach Verbindungsaufbau"
         description: "Sekunden Wartezeit vor der ersten Anfrage, mindestens 0,2. Leer: wie unten eingestellt."

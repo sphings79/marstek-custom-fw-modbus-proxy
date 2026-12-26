@@ -81,6 +81,7 @@ for i in $(bashio::config 'devices|keys'); do
     taken="${taken}$(listen_port "${i}") "
 done
 next=502
+enabled=0
 for i in $(bashio::config 'devices|keys'); do
     listen=$(listen_port "${i}")
     if [ -z "${listen}" ]; then
@@ -90,12 +91,23 @@ for i in $(bashio::config 'devices|keys'); do
         listen=${next}
         next=$((next + 1))
     fi
+    # A disabled entry still takes its port, so that no other port moves.
+    if [ "$(bashio::config "devices[${i}].disabled")" = "true" ]; then
+        echo "Disabled: $(bashio::config "devices[${i}].upstreamhost") (port ${listen} stays unused)"
+        continue
+    fi
+    enabled=$((enabled + 1))
     add_device \
         "$(bashio::config "devices[${i}].upstreamhost")" \
         "$(option upstreamport "devices[${i}]." 502)" \
         "${listen}" \
         "devices[${i}]."
 done
+
+if [ "${enabled}" -eq 0 ]; then
+    echo "No battery is enabled: add or enable one under 'devices' on the configuration page."
+    exit 1
+fi
 
 cat >> "${CONFIG_FILE}" <<EOF
 logging:

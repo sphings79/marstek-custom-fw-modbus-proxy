@@ -13,7 +13,7 @@ import struct
 import time
 
 from long_read import INNER_WORDS
-from marstek_map import CUSTOM, MIRROR
+from marstek_map import CUSTOM, MIRROR, OPTIONAL
 from priority_lock import POLL
 
 GROUPS = ("fast", "low", "ultra")
@@ -73,7 +73,7 @@ class Chunk:
     def __init__(self, group, start, count, mirror):
         self.group = group
         self.start = start
-        self.count = count
+        self.full_count = count
         self.mirror = mirror
         self.clock = start <= CLOCK < start + count
         # Writes in flight that change these words, the number of times they
@@ -84,6 +84,7 @@ class Chunk:
         self.reset()
 
     def reset(self):
+        self.count = self.full_count
         self.words = None
         self.time = 0.0
         self.due = 0.0
@@ -115,17 +116,13 @@ def build_layout(clock="low"):
             address += offset
         for custom_group, first, count in CUSTOM:
             if custom_group == group:
-                if clock == "low" and first == CLOCK + 2:
+                if clock != "off" and first == CLOCK + 2:
                     # Read the clock along with its neighbours.
                     first, count = CLOCK, count + 2
                 chunk = Chunk(group, first, count, mirror=False)
                 chunks.append(chunk)
                 for offset in range(count):
                     index[first + offset] = (chunk, offset)
-    if clock == "fast":
-        chunk = Chunk("fast", CLOCK, 2, mirror=False)
-        chunks.append(chunk)
-        index[CLOCK], index[CLOCK + 1] = (chunk, 0), (chunk, 1)
     # One more fast request over the mirror words of FAST_AGAIN.
     spots = [index[source][0].start + index[source][1] for source in FAST_AGAIN]
     first = min(spots)
@@ -219,7 +216,7 @@ class Cache:
         words = []
         for register in range(address, address + count):
             chunk, offset = self.index.get(register, (None, 0))
-            if chunk is None or chunk.words is None:
+            if chunk is None or chunk.words is None or offset >= len(chunk.words):
                 return None
             if now - chunk.time > 3 * self.intervals[chunk.group]:
                 return None
@@ -268,7 +265,8 @@ class Cache:
                 # Served with its age added, which a newer word would break.
                 continue
             chunk, offset = self.index.get(register, (None, 0))
-            if chunk is None or chunk.words is None or chunk.writes:
+            if (chunk is None or chunk.words is None or chunk.writes
+                    or offset >= len(chunk.words)):
                 continue
             words = list(chunk.words)
             words[offset] = values[register - address]
@@ -309,7 +307,12 @@ class Cache:
         if not written or any(r not in REMOTE_CONTROL for r in written):
             return everything
         holding = {self.index[r][0] for r in written if r in self.index}
-        return [c for c in everything if c.group == "fast" or c in holding]
+        # The custom settings from 48000 on are polled fast as well, but remote
+        # control does not set them, so what was read of them stays.
+        return [
+            c for c in everything
+            if (c.group == "fast" and c.start < CLOCK) or c in holding
+        ]
 
     def write_started(self, request):
         """Drop what the write may change; returns it for write_finished()."""
@@ -398,6 +401,16 @@ class Cache:
             started + self.intervals[chunk.group], time.monotonic() + MIN_PAUSE
         )
         if exception is not None:
+            last = chunk.start + chunk.count - 1
+            if exception in REFUSALS and last in OPTIONAL:
+                self.log.info(
+                    "register %d not served (exception %d), reading %d+%d",
+                    last, exception, chunk.start, chunk.count - 1,
+                )
+                chunk.count -= 1
+                chunk.words = None
+                chunk.due = 0.0
+                return True
             if chunk.clock:
                 # The clock can fail on its own for a moment; ask again later.
                 self.log.warning(

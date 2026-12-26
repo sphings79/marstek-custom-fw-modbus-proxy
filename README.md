@@ -41,6 +41,9 @@ Each option can be set per device or, as a default for all devices, globally.
 In `devices` only `upstreamhost` is required. `upstreamport` defaults to 502,
 `listenport` to the next free port from 502.
 
+A device with `disabled: true` is not contacted and nothing listens on its
+port. The port stays taken, so the ports of the other devices do not change.
+
 | option | default | meaning |
 |---|---|---|
 | `connection_time` | `0.2` | seconds between connecting and the first request, at least 0.2 |
@@ -53,21 +56,24 @@ In `devices` only `upstreamhost` is required. `upstreamport` defaults to 502,
 | `ultra` | `100` | seconds between polls of versions and settings |
 | `write_hold` | `0.3` | seconds after a write during which nothing is cached |
 | `stats_interval` | `300` | seconds between statistics in the log, `0` for none |
-| `clock` | `low` | how the clock is polled: `low`, `fast` or `off` |
+| `clock` | `low` | whether the clock is cached: `low` or `fast` (the same now) or `off` |
 
 ## How the cache works
 
 - On its own the proxy reads only register 30200, the mirror block (20100,
-  20200, 20600) and the custom registers 20000-20044 and 48002-48018. Nothing
-  with side effects is ever touched.
+  20200, 20600) and the custom registers 20000-20045, 48002-48010, 48012-48013
+  and 48015-48019. Nothing with side effects is ever touched.
+- The custom registers are polled at the `fast` rate, 48012-48013 at the `low`
+  rate. 20045 (control firmware 9021 on) and 48019 (9022 on) are read along
+  with their neighbours; a firmware that refuses one is read without it.
 - Clients may ask for original, mirror or custom addresses. A read is answered
   from memory only if **every** requested word is there; otherwise it goes to
   the device unchanged.
-- The clock (48000/48001) is read with the slow values (`clock: low`, no extra
-  request), every second (`fast`) or not at all (`off`). The time since it was
-  read is added to the answer. Within 5 s of the low word rolling over the
-  request goes to the device. A clock set past the proxy shows up with the next
-  poll.
+- The clock (48000/48001) is read along with the custom registers next to it,
+  at the `fast` rate and without an extra request, or not at all (`off`). The
+  time since it was read is added to the answer. Within 5 s of the low word
+  rolling over the request goes to the device. A clock set past the proxy shows
+  up with the next poll.
 - A value is served for at most three poll intervals. A device that stops
   answering empties the cache, and nothing is served if its last reply is older
   than three fast intervals.
@@ -78,7 +84,7 @@ In `devices` only `upstreamhost` is required. `upstreamport` defaults to 502,
 - Writes go to the device at once. The cache is emptied, polls already running
   are thrown away, and everything is read again after `write_hold`. A write to
   the remote control registers (42000-42021) does this only for the fast values
-  and the block holding the written registers.
+  below 48000 and the block holding the written registers.
 - Client requests go ahead of polls.
 - What a passed on read returns is taken over into the cache, so a value never
   goes back to an older one.

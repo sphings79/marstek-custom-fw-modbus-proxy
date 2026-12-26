@@ -46,6 +46,8 @@ class Device:
         # Like firmware before 9013: a long read hangs the device for good.
         self.hung = False
         self.clock_fails = False
+        # Registers this firmware does not have.
+        self.missing = set()
         self.delay = 0.0
         self.writers = []
 
@@ -71,6 +73,8 @@ class Device:
                     self.requests.append((address, argument))
                     await asyncio.sleep(self.delay)
                     if self.clock_fails and address == 48000:
+                        body = struct.pack(">BBB", unit, 0x83, 2)
+                    elif self.missing.intersection(range(address, address + argument)):
                         body = struct.pack(">BBB", unit, 0x83, 2)
                     elif not self.mirror and 20100 <= address < 20700:
                         body = struct.pack(">BBB", unit, 0x83, 2)
@@ -179,7 +183,7 @@ def test_layout_is_complete_and_safe():
                     assert not (38000 <= source + i <= 39014)
                 address += 1
     assert (48000 in index, 48011 in index, 48014 in index) == (True, False, False)
-    assert sum(count for _, _, count in CUSTOM) == 60
+    assert sum(count for _, _, count in CUSTOM) == 62
 
 
 @pytest.mark.asyncio
@@ -522,7 +526,7 @@ async def test_clock_block_is_answered_from_memory(make):
 
 @pytest.mark.asyncio
 async def test_clock_carries_into_the_high_word(make):
-    bridge, device = await make(low=60, wait=False)
+    bridge, device = await make(fast=60, low=60, wait=False)
     device.values[48001] = 0xFFF0
     await until(lambda: full(bridge))
     clock_chunk(bridge).time -= 100
@@ -551,7 +555,7 @@ async def test_clock_set_through_the_proxy_is_never_old(make):
     assert (await words(bridge, 48000, 2))[1] in (5000, 5001)
 
 
-@pytest.mark.parametrize("mode, chunk", [("fast", (48000, 2)), ("off", None), (False, None)])
+@pytest.mark.parametrize("mode, chunk", [("low", (48000, 11)), ("fast", (48000, 11)), ("off", None), (False, None)])
 def test_clock_modes(mode, chunk):
     cache = Cache(ModBus({"modbus": {"url": "127.0.0.1:1"}, "listen": {"bind": ":0"}}), {"clock": mode})
     assert [(c.start, c.count) for c in cache.chunks if c.clock] == ([chunk] if chunk else [])
@@ -666,3 +670,50 @@ async def test_a_passed_on_clock_is_not_taken_over(make):
     bridge.cache.learn(frame(3, 48000, 2), frame(3, 48000, 2)[:4]
                        + b"\x00\x07\x01\x03\x04\x00\x01\x00\x02")
     assert bridge.cache.lookup(frame(3, 48000, 2))[9:11] == before[9:11]
+
+
+@pytest.mark.asyncio
+async def test_newest_registers_come_from_memory(make):
+    bridge, device = await make(low=60, ultra=60)
+    assert cached(bridge, 20000, 46) and cached(bridge, 48016, 4)
+    device.requests.clear()
+    assert await words(bridge, 20045, 1) == [device.read(20045)]
+    assert await words(bridge, 48019, 1) == [device.read(48019)]
+
+
+@pytest.mark.parametrize("register", [20045, 48019])
+@pytest.mark.asyncio
+async def test_firmware_without_a_new_register_keeps_the_rest(make, register):
+    device = Device()
+    device.missing = {register}
+    bridge, _ = await make(device, wait=False)
+    await until(lambda: cached(bridge, register - 1))
+    assert not cached(bridge, register)
+    assert not cached(bridge, register - 1, 2)
+    chunk = bridge.cache.index[register][0]
+    assert chunk.start + chunk.count == register and not chunk.refused
+
+
+@pytest.mark.asyncio
+async def test_a_new_register_is_tried_again_after_a_reconnect(make):
+    device = Device()
+    device.missing = {20045}
+    bridge, _ = await make(device, wait=False)
+    await until(lambda: cached(bridge, 20044))
+    device.missing = set()
+    await bridge.close()
+    await until(lambda: cached(bridge, 20045))
+
+
+@pytest.mark.parametrize("clock", ["low", "off"])
+def test_calibration_and_force_charge_are_polled_fast(clock):
+    index = build_layout(clock)[1]
+    assert {index[r][0].group for r in (20045, 48007, 48017)} == {"fast"}
+
+
+@pytest.mark.asyncio
+async def test_remote_control_write_keeps_the_custom_settings(make):
+    bridge, _ = await make(low=60, ultra=60, write_hold=30)
+    await ask(bridge, frame(6, 42021, 500))
+    assert cached(bridge, 48007) and cached(bridge, 48017)
+    assert not cached(bridge, 20045)

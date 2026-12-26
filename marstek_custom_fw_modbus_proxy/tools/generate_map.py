@@ -18,7 +18,15 @@ OUTPUT = Path(__file__).resolve().parent.parent / "src" / "marstek_map.py"
 
 # Custom registers served from the cache: (poll group, first, last).
 # The clock at 48000/48001 is added by marstek_cache, as its option decides.
-CUSTOM_RANGES = (("fast", 20000, 20044), ("low", 48002, 48018))
+CUSTOM_RANGES = (
+    ("fast", 20000, 20045),
+    ("fast", 48002, 48010),
+    ("low", 48012, 48013),
+    ("fast", 48015, 48019),
+)
+# Registers only newer control firmware has. They are cached even where the CSV
+# does not list them yet, and each has to be the last one of its block.
+OPTIONAL = (20045, 48019)
 
 
 def custom_blocks(csv_file):
@@ -27,7 +35,7 @@ def custom_blocks(csv_file):
             int(row["register"])
             for row in csv.DictReader(handle, delimiter=";")
             if row["register"].isdigit() and not row["name"].startswith("reserved")
-        }
+        } | set(OPTIONAL)
     blocks = []
     for group, first, last in CUSTOM_RANGES:
         run = []
@@ -69,7 +77,14 @@ def main(mirror_file, csv_file):
     ]
     for group, start, count in custom_blocks(csv_file):
         lines.append(f'    ("{group}", {start}, {count}),')
-    lines.append(")")
+    lines += [
+        ")",
+        "",
+        "# Registers only newer control firmware has: 20045 (balancing mask, 9021 on) and",
+        "# 48019 (balancing hold power, 9022 on). Each is the last word of its request,",
+        "# which is read without it when the device refuses it.",
+        f"OPTIONAL = ({', '.join(map(str, OPTIONAL))})",
+    ]
     OUTPUT.write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(f"wrote {OUTPUT}")
 
