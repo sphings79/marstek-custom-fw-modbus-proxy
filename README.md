@@ -62,7 +62,7 @@ port. The port stays taken, so the ports of the other devices do not change.
 
 - On its own the proxy reads only register 30200, the mirror block (20100,
   20200, 20600) and the custom registers 20000-20059, 48002-48010, 48012-48013
-  and 48015-48021. Nothing with side effects is ever touched.
+  and 48015-48025. Nothing with side effects is ever touched.
 - The custom registers are polled at the `fast` rate, 48012-48013 at the `low`
   rate. 20045 (control firmware 9021 on) and 48019 (9022 on) are read along
   with their neighbours; a firmware that refuses one is read without it.
@@ -70,6 +70,15 @@ port. The port stays taken, so the ports of the other devices do not change.
   per pack (48020/48021), both from control firmware 9024 on, are two requests
   of their own at the `ultra` rate. Older firmware refuses them once per
   connection and the rest is cached as before.
+- The off-grid charge source (48022, control firmware 9025 on), its charge power
+  (48023, 9026 on) and the packs to calibrate (48024, 9027 on) are one request
+  each at the `fast` rate, refused by older firmware in the same way.
+- Balancing of an empty pack (48025, control firmware 9027 on) is a request of
+  its own at the `ultra` rate. It sits in the EEPROM of the control chip: the
+  proxy only reads it.
+- A client's write is sent to the battery once. When no reply comes back, the
+  client gets none either and decides itself whether to try again; only reads
+  are repeated by the proxy.
 - Clients may ask for original, mirror or custom addresses. A read is answered
   from memory only if **every** requested word is there; otherwise it goes to
   the device unchanged.

@@ -48,6 +48,14 @@ class Device:
         self.clock_fails = False
         # Registers this firmware does not have.
         self.missing = set()
+        # Registers it refuses to have written: address -> exception code.
+        self.rejects = {}
+        # Like the firmware, what else a write changes: address -> {register: value}.
+        self.side_effects = {}
+        # Every request that was not a read: (function, address, argument).
+        self.writes = []
+        # Registers whose write it takes without ever answering.
+        self.unanswered = set()
         self.delay = 0.0
         self.writers = []
 
@@ -84,8 +92,17 @@ class Device:
                             f">BBB{argument}H", unit, 3, 2 * argument, *words
                         )
                 else:
-                    self.values[address] = argument
-                    body = data[:6]
+                    self.writes.append((function, address, argument))
+                    if address in self.unanswered:
+                        break
+                    if address in self.rejects:
+                        body = struct.pack(
+                            ">BBB", unit, function | 0x80, self.rejects[address]
+                        )
+                    else:
+                        self.values[address] = argument
+                        self.values.update(self.side_effects.get(address, {}))
+                        body = data[:6]
                 writer.write(head[:4] + struct.pack(">H", len(body)) + body)
                 await writer.drain()
         except (asyncio.IncompleteReadError, ConnectionError):
@@ -183,7 +200,7 @@ def test_layout_is_complete_and_safe():
                     assert not (38000 <= source + i <= 39014)
                 address += 1
     assert (48000 in index, 48011 in index, 48014 in index) == (True, False, False)
-    assert sum(count for _, _, count in CUSTOM) == 78
+    assert sum(count for _, _, count in CUSTOM) == 82
 
 
 @pytest.mark.asyncio
@@ -735,6 +752,109 @@ async def test_firmware_before_9024_keeps_the_rest(make, caplog):
         await until(lambda: cached(bridge, 20045) and cached(bridge, 48019))
     assert not cached(bridge, 20046) and not cached(bridge, 48020)
     assert not [r for r in caplog.records if r.levelname in ("WARNING", "ERROR")]
+
+
+@pytest.mark.asyncio
+async def test_off_grid_and_pack_selection_come_from_memory(make):
+    bridge, device = await make(low=60, ultra=60)
+    index = bridge.cache.index
+    chunks = [index[register][0] for register in (48022, 48023, 48024)]
+    # Each arrived with another firmware, so each is a fast request of its own.
+    assert [(c.group, c.start, c.count) for c in chunks] == [
+        ("fast", 48022, 1), ("fast", 48023, 1), ("fast", 48024, 1),
+    ]
+    assert await words(bridge, 48019, 6) == [device.read(a) for a in range(48019, 48025)]
+    assert bridge.cache.hits == 1
+
+
+@pytest.mark.parametrize("first_missing", [48022, 48023, 48024, 48025])
+@pytest.mark.asyncio
+async def test_firmware_without_the_newest_registers_keeps_the_rest(
+    make, caplog, first_missing
+):
+    device = Device()
+    device.missing = set(range(first_missing, 48026))
+    with caplog.at_level("INFO"):
+        bridge, _ = await make(device, wait=False)
+        index = bridge.cache.index
+        await until(lambda: all(index[r][0].refused for r in device.missing))
+        rest = set(index) - device.missing
+        await until(lambda: all(cached(bridge, r) for r in rest))
+    assert not any(cached(bridge, r) for r in device.missing)
+    reply = await ask(bridge, frame(3, first_missing, 1))
+    assert reply[7:] == bytes((0x83, 2))
+    assert not [r for r in caplog.records if r.levelname in ("WARNING", "ERROR")]
+
+
+@pytest.mark.parametrize("register, value, code", [
+    (48022, 0, 6), (48023, 3000, 3), (48024, 5, 6), (48024, 200, 3),
+    (42020, 500, 6), (48017, 1, 6), (48025, 2, 3), (48025, 1, 6),
+])
+@pytest.mark.asyncio
+async def test_a_refused_write_reaches_the_client_and_is_not_cached(
+    make, register, value, code
+):
+    bridge, device = await make(low=60, ultra=60)
+    device.values[register] = 1
+    device.rejects = {register: code}
+    reply = await ask(bridge, frame(6, register, value))
+    assert reply[7:] == bytes((0x86, code))
+    await until(lambda: cached(bridge, register))
+    assert await words(bridge, register, 1) == [1]
+
+
+@pytest.mark.asyncio
+async def test_empty_pack_balancing_is_only_ever_read(make):
+    bridge, device = await make(low=60, ultra=60, write_hold=0.1)
+    chunk = bridge.cache.index[48025][0]
+    assert (chunk.group, chunk.start, chunk.count) == ("ultra", 48025, 1)
+    device.requests.clear()
+    assert await words(bridge, 48025, 1) == [device.read(48025)]
+    assert not [a for a, _ in device.requests if a == 48025]
+    # What a client writes goes to the device once and is read back.
+    await ask(bridge, frame(6, 48025, 1))
+    await until(lambda: cached(bridge, 48025))
+    assert await words(bridge, 48025, 1) == [1]
+    await asyncio.sleep(0.5)
+    assert device.writes == [(6, 48025, 1)]
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+@pytest.mark.parametrize("register", [48025, 48022, 42010])
+@pytest.mark.asyncio
+async def test_an_unanswered_write_is_not_sent_again(make, register, enabled):
+    bridge, device = await make(enabled=enabled, wait=enabled, asked=enabled)
+    device.unanswered = {register}
+    reader, writer = await asyncio.open_connection(*bridge.address)
+    writer.write(frame(6, register, 1))
+    # No reply for the client either: whether to try again is up to it.
+    assert await asyncio.wait_for(reader.read(), 5) == b""
+    writer.close()
+    await asyncio.sleep(0.5)
+    assert device.writes == [(6, register, 1)]
+
+
+@pytest.mark.asyncio
+async def test_a_pack_selection_the_firmware_clears_is_noticed(make):
+    bridge, device = await make(low=60, ultra=60)
+    await ask(bridge, frame(6, 48024, 5))
+    await until(lambda: cached(bridge, 48024))
+    assert await words(bridge, 48024, 1) == [5]
+    device.values[48024] = 0
+    await until(lambda: bridge.cache.lookup(frame(3, 48024, 1))[-2:] == b"\x00\x00")
+
+
+@pytest.mark.asyncio
+async def test_a_schedule_is_read_again_after_a_write(make):
+    bridge, device = await make(low=60, ultra=60)
+    assert await words(bridge, 43104, 1) == [device.read(43104)]
+    # Writing days, start or end switches the slot off.
+    device.side_effects = {43100: {43104: 0}}
+    await ask(bridge, frame(6, 43100, 127))
+    await until(lambda: cached(bridge, 43100, 30))
+    device.requests.clear()
+    assert await words(bridge, 43100, 5) == [127, *(device.read(a) for a in range(43101, 43104)), 0]
+    assert not [a for a, _ in device.requests if a == 43100]
 
 
 @pytest.mark.parametrize("clock", ["low", "off"])

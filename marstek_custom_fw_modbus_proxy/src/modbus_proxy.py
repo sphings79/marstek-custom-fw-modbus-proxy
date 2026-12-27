@@ -18,7 +18,7 @@ from urllib.parse import urlparse
 from long_read import is_long_read, read_in_parts
 from priority_lock import CLIENT, PriorityLock
 
-__version__ = "1.0.1"
+__version__ = "1.0.2"
 
 # The battery's network stack needs time: it refuses a connect that follows a
 # close too closely, and a burst of connects can keep it from recovering.
@@ -40,6 +40,10 @@ DEFAULT_LOG_CONFIG = {
     },
     "root": {"handlers": ["console"], "level": "INFO"},
 }
+
+# Function codes that only read. A request with any other one may change the
+# device and is sent to it once, also when no reply comes back.
+READ_FUNCTIONS = (0x01, 0x02, 0x03, 0x04)
 
 log = logging.getLogger("modbus-proxy")
 
@@ -351,14 +355,17 @@ class ModBus(Connection):
     async def handle_request(self, request):
         """Answer one client request, from the cache or from the device."""
         cache = self.cache
+        repeatable = len(request) >= 8 and request[7] in READ_FUNCTIONS
         if cache is None:
-            return await self._forward(request)
+            if repeatable:
+                return await self._forward(request)
+            return await self.write_read(request, attempts=1)
         cache.client_arrived()
         if cache.is_write(request):
             cache.client_requests += 1
             changed = cache.write_started(request)
             try:
-                return await self.write_read(request)
+                return await self.write_read(request, attempts=1)
             finally:
                 cache.write_finished(changed)
         reply = cache.client_request(request)

@@ -1,6 +1,6 @@
 name: "Marstek Custom FW Modbus Proxy"
 description: "Modbus TCP proxy that serves a Marstek Venus D with custom firmware from a cache"
-version: "1.0.1"
+version: "1.0.2"
 slug: "marstek_custom_fw_modbus_proxy"
 url: "https://github.com/sphings79/marstek-custom-fw-modbus-proxy"
 arch:

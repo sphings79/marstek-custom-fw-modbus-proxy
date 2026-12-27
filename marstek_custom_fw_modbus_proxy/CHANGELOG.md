@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.2
+
+- The registers of control firmware 9025 to 9027 are answered from the cache, polled at the `fast` rate: the off-grid charge source (48022), its charge power (48023) and the packs to calibrate (48024). Each is read on its own, so older firmware is read as before. On firmware that has them this is up to three more requests per second and battery.
+- Balancing of an empty pack (48025, control firmware 9027) is answered from the cache, polled at the `ultra` rate. The proxy only reads it.
+- A write that gets no reply is no longer sent to the battery a second time. The client gets no reply and decides itself; reads are still repeated once.
+- A write the battery refuses (exception 3 or 6) reaches the client unchanged, as before; the refused value is never cached.
+
 ## 1.0.1
 
 - The registers of control firmware 9024 are answered from the cache, polled at the `ultra` rate: days and charge cycles since each pack was last full (20046-20059) and the charge limit per pack with its restart offset (48020/48021). Older firmware is read as before.

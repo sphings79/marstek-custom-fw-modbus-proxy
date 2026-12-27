@@ -360,6 +360,10 @@ CUSTOM = (
     ("low", 48012, 2),
     ("fast", 48015, 5),
     ("ultra", 48020, 2),
+    ("fast", 48022, 1),
+    ("fast", 48023, 1),
+    ("fast", 48024, 1),
+    ("ultra", 48025, 1),
 )
 
 # Registers only newer control firmware has: 20045 (balancing mask, 9021 on) and
@@ -367,6 +371,9 @@ CUSTOM = (
 # which is read without it when the device refuses it.
 OPTIONAL = (20045, 48019)
 
-# First registers of the requests only control firmware 9024 on serves: days and
-# cycles since each pack was full (20046), charge limit per pack (48020).
-NEWER = (20046, 48020)
+# First registers of the requests only newer control firmware serves: days and
+# cycles since each pack was full (20046) and the charge limit per pack (48020),
+# both 9024 on; the off-grid charge source (48022, 9025 on), its charge power
+# (48023, 9026 on), the packs to calibrate (48024, 9027 on) and balancing of an
+# empty pack (48025, 9027 on).
+NEWER = (20046, 48020, 48022, 48023, 48024, 48025)

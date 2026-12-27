@@ -25,13 +25,19 @@ CUSTOM_RANGES = (
     ("low", 48012, 48013),
     ("fast", 48015, 48019),
     ("ultra", 48020, 48021),
+    # One range each: they arrived with different firmware versions.
+    ("fast", 48022, 48022),
+    ("fast", 48023, 48023),
+    ("fast", 48024, 48024),
+    # A setting in the EEPROM of the control chip that only clients change.
+    ("ultra", 48025, 48025),
 )
 # Registers only newer control firmware has. They are cached even where the CSV
 # does not list them yet, and each has to be the last one of its block.
 OPTIONAL = (20045, 48019)
-# Whole blocks only control firmware 9024 on has: (first register, words). Each
-# is a request of its own, which older firmware refuses.
-NEWER = ((20046, 14), (48020, 2))
+# Whole blocks only newer control firmware has: (first register, words). Each is
+# a request of its own, which older firmware refuses.
+NEWER = ((20046, 14), (48020, 2), (48022, 1), (48023, 1), (48024, 1), (48025, 1))
 
 
 def custom_blocks(csv_file):
@@ -92,8 +98,11 @@ def main(mirror_file, csv_file):
         "# which is read without it when the device refuses it.",
         f"OPTIONAL = ({', '.join(map(str, OPTIONAL))})",
         "",
-        "# First registers of the requests only control firmware 9024 on serves: days and",
-        "# cycles since each pack was full (20046), charge limit per pack (48020).",
+        "# First registers of the requests only newer control firmware serves: days and",
+        "# cycles since each pack was full (20046) and the charge limit per pack (48020),",
+        "# both 9024 on; the off-grid charge source (48022, 9025 on), its charge power",
+        "# (48023, 9026 on), the packs to calibrate (48024, 9027 on) and balancing of an",
+        "# empty pack (48025, 9027 on).",
         f"NEWER = ({', '.join(str(first) for first, _ in NEWER)})",
     ]
     OUTPUT.write_text("\n".join(lines) + "\n", encoding="utf-8")
